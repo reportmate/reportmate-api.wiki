@@ -65,8 +65,9 @@ Every module table has the same shape:
 | `collected_at` | timestamptz | The client's collection timestamp. |
 | `created_at`, `updated_at` | timestamptz | Server-side. |
 
-One row per device per module, replaced on each check-in. Each carries a
-`(device_id)` index and a `(device_id, updated_at DESC)` index.
+One row per device per module, replaced on each check-in. Migration `0001`
+creates a `(device_id)` index on each of them, and a
+`(device_id, updated_at DESC)` index on all but `peripherals` and `identity`.
 
 `installs` additionally carries four precomputed counters — `cimian_errors`,
 `cimian_warnings`, `munki_errors`, `munki_warnings` — added in migration 0003.
