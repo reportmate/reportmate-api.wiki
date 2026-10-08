@@ -18,8 +18,12 @@ tables. The API's ingestion path inserts into the module tables but does not
 create them, and Alembic's index statements on them are wrapped in a PL/pgSQL
 block that swallows only `undefined_table` — so a fresh database migrates
 cleanly before those tables exist. If you provision by hand, create `devices`
-and the module tables yourself; the Terraform and Docker Compose repos do it
-for you.
+and the module tables yourself. The Docker Compose stack loads
+`schema/init.sql` from
+[selfhosted-docker-reportmate](https://github.com/reportmate/selfhosted-docker-reportmate)
+on first boot, and
+[terraform-azurerm-reportmate](https://github.com/reportmate/terraform-azurerm-reportmate)
+ships its schema files under `schemas/` to apply with `psql`.
 
 ## Identity
 
@@ -53,8 +57,7 @@ touches:
 `inventory`, `management`, `peripherals`, `identity` — the ten the ingest path
 writes. `profiles`, `displays`, and `printers` also exist and are read by
 `/api/v1/profiles` and the diagnostics endpoint, but ingest does not write
-them: displays and printers arrive inside the peripherals and hardware
-modules, and profile data arrives inside management and security.
+them: displays and printers arrive inside the peripherals module, and profile data arrives inside management and security.
 
 Every module table has the same shape:
 
@@ -221,9 +224,10 @@ rules' severities spot-checked because the UI colours on them.
 
 `(key, device_id, first_seen)`. An ingest POST carrying `Idempotency-Key`
 inserts here first; losing the conflict means the submission is a replay and
-is acknowledged without reprocessing. The key row commits with the
-submission, so a failed submission rolls its key back and the retry processes
-normally. Rows older than 7 days are purged.
+is acknowledged without reprocessing. The key row is committed with the
+device upsert, the first commit of the request, so only a submission that
+fails before that point rolls its key back. Rows older than 7 days are
+purged.
 
 ## Migration history
 

@@ -45,7 +45,7 @@ accepts, without a credential. See [[Security]].
 |---|---|---|---|
 | GET | `/api/v1/devices` | `read` | Device list with lightweight inventory/OS/network summaries |
 | GET | `/api/v1/device/{serial_number}` | `read` | One device with every module attached |
-| GET | `/api/v1/device/{serial_number}/info` | `read` | Fast subset: system, hardware, management, security, network |
+| GET | `/api/v1/device/{serial_number}/info` | `read` | Fast subset: inventory, system, hardware, management, security, network |
 | GET | `/api/v1/device/{serial_number}/modules/{module_name}` | `read` | One module's raw JSONB |
 | GET | `/api/v1/device/{serial_number}/events` | `read` | That device's events |
 | GET | `/api/v1/device/{serial_number}/installs/log` | `read` | The installs module's full run log |
@@ -201,7 +201,7 @@ masked: the body carries a generic label and a `reference` that matches the
   "devices": [
     {
       "serialNumber": "WS-0001",
-      "deviceId": "4c6f8f5a-1d2e-4f80-9a11-0b1c2d3e4f50",
+      "deviceId": "11111111-2222-3333-4444-555555555555",
       "deviceName": "design-lab-01",
       "name": "design-lab-01",
       "hostname": "design-lab-01",
@@ -260,7 +260,7 @@ Returns 404 when the device does not exist.
   "success": true,
   "device": {
     "serialNumber": "WS-0001",
-    "deviceId": "4c6f8f5a-1d2e-4f80-9a11-0b1c2d3e4f50",
+    "deviceId": "11111111-2222-3333-4444-555555555555",
     "name": "design-lab-01",
     "platform": "Windows",
     "clientVersion": "2026.01.09.1420",
@@ -377,7 +377,7 @@ ignore the fields.
 ```json
 [
   {
-    "deviceId": "4c6f8f5a-1d2e-4f80-9a11-0b1c2d3e4f50",
+    "deviceId": "11111111-2222-3333-4444-555555555555",
     "serialNumber": "WS-0001",
     "deviceName": "design-lab-01",
     "lastSeen": "2026-01-15T08:55:02+00:00",
@@ -447,8 +447,8 @@ client's `currentStatus` through.
 ```json
 [
   {
-    "id": "4c6f8f5a-1d2e-4f80-9a11-0b1c2d3e4f50_cimian_0",
-    "deviceId": "4c6f8f5a-1d2e-4f80-9a11-0b1c2d3e4f50",
+    "id": "11111111-2222-3333-4444-555555555555_cimian_0",
+    "deviceId": "11111111-2222-3333-4444-555555555555",
     "deviceName": "design-lab-01",
     "serialNumber": "WS-0001",
     "lastSeen": "2026-01-15T08:55:02+00:00",
@@ -484,6 +484,8 @@ one is recorded.
 
 ```json
 {
+  "success": true,
+  "managedInstalls": ["Example Renderer", "ExampleEditor"],
   "cimianInstalls": ["ExampleEditor", "Example Renderer"],
   "munkiInstalls": ["ExampleEditor"],
   "otherInstalls": [],
@@ -511,17 +513,17 @@ one is recorded.
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
 | `deviceNames`, `applicationNames`, `publishers`, `categories`, `versions` | string | none | Comma-separated |
-| `search` | string | none | Free-text match |
-| `installDateFrom`, `installDateTo` | string | none | |
+| `search` | string | none | Case-insensitive substring of the application name |
 | `sizeMin`, `sizeMax` | int | none | |
 | `usages`, `catalogs`, `areas`, `fleets`, `rooms`, `locations`, `platforms` | string | none | Comma-separated inventory filters |
-| `loadAll` | bool | `false` | |
 | `includeArchived` | bool | `false` | |
 | `limit` | int | `500` | 1–5000 |
 | `offset` | int | `0` | |
 | `deviceLimit` | int | `2000` | 1–5000; caps how many devices are scanned |
 
-Returns a bare array of application records.
+Returns a bare array of application records. `installDateFrom`,
+`installDateTo` and `loadAll` are accepted for compatibility but do not filter
+the result.
 
 ### GET /api/v1/applications/usage
 
@@ -788,7 +790,7 @@ line.
 | `platform` | string | none | `windows` or `macos` |
 | `file` | string | none | Only lines from this file within the root |
 | `q` | string | none | Case-insensitive substring the line must contain |
-| `summary` | bool | `false` | Also return message patterns |
+| `summary` | bool | `false` | Also return message patterns (top 200); otherwise `patterns` is `null` |
 | `maxLinesPerDevice` | int | `200` | 1–5000 |
 | `includeArchived` | bool | `false` | |
 | `limit` | int | none | 1–5000 devices |
@@ -801,18 +803,35 @@ line.
   "devicesScanned": 412,
   "devicesMatched": 17,
   "devicesTruncated": 0,
-  "lineTotals": { "error": 22, "warning": 61 },
+  "lineTotals": { "error": 22, "warning": 61, "info": 0, "debug": 0 },
   "results": [
     {
       "serialNumber": "WS-0001",
       "deviceName": "design-lab-01",
+      "platform": "Windows",
+      "lastSeen": "2026-01-15T08:55:02+00:00",
+      "root": {
+        "name": "ManagedInstalls",
+        "path": "C:\\ProgramData\\ManagedInstalls\\logs",
+        "newestModified": "2026-01-15T08:54:40+00:00",
+        "errorCount": 1,
+        "warningCount": 3
+      },
+      "counts": { "error": 1, "warning": 3, "info": 0, "debug": 0 },
       "lines": [
-        { "file": "run.log", "level": "error", "text": "install failed for ExampleEditor" }
-      ]
+        { "file": "run.log", "level": "error", "line": "[2026-01-15 08:54:39] ERROR  install failed for ExampleEditor" }
+      ],
+      "truncated": false
     }
   ],
   "patterns": [
-    { "pattern": "install failed for <item>", "devices": 12, "lines": 19 }
+    {
+      "message": "install failed for ExampleEditor",
+      "level": "error",
+      "lines": 19,
+      "devices": 12,
+      "sample": "[2026-01-15 08:54:39] ERROR  install failed for ExampleEditor"
+    }
   ]
 }
 ```
@@ -835,7 +854,7 @@ Request body:
 ```json
 {
   "metadata": {
-    "deviceId": "4c6f8f5a-1d2e-4f80-9a11-0b1c2d3e4f50",
+    "deviceId": "11111111-2222-3333-4444-555555555555",
     "serialNumber": "WS-0001",
     "collectedAt": "2026-01-15T08:54:40+00:00",
     "clientVersion": "2026.01.09.1420",
@@ -863,7 +882,7 @@ Success:
   "modules_processed": ["system", "hardware", "inventory"],
   "events_stored": 1,
   "timestamp": "2026-01-15T08:54:41.882014+00:00",
-  "internal_uuid": "4c6f8f5a-1d2e-4f80-9a11-0b1c2d3e4f50"
+  "internal_uuid": "11111111-2222-3333-4444-555555555555"
 }
 ```
 
@@ -961,7 +980,7 @@ that were never registered.
       "clientIp": "198.51.100.24",
       "userAgent": "ReportMate/2026.01.09.1420",
       "serialNumber": null,
-      "deviceUuid": "9a0b1c2d-3e4f-5061-7283-94a5b6c7d8e9",
+      "deviceUuid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
       "deviceName": "unprovisioned-01",
       "platform": "Windows",
       "clientVersion": "2026.01.09.1420"
@@ -1172,7 +1191,7 @@ number of module rows actually removed.
   "success": true,
   "message": "Device WS-0001 and all associated data has been permanently deleted",
   "serialNumber": "WS-0001",
-  "deviceId": "4c6f8f5a-1d2e-4f80-9a11-0b1c2d3e4f50",
+  "deviceId": "11111111-2222-3333-4444-555555555555",
   "deviceName": "design-lab-01",
   "wasArchived": false,
   "deletedData": {
@@ -1231,11 +1250,16 @@ ceiling.
   "status": "ok",
   "executed": true,
   "cutoffDate": "2026-01-01",
+  "devices": null,
   "archived": 412884,
   "deleted": 412884,
-  "remaining": 98221
+  "remaining": { "rows": 98221, "earliestDate": "2026-01-01", "latestDate": "2026-01-14" }
 }
 ```
+
+Without `confirm=true` the response has `"status": "preview"`,
+`"executed": false`, and `wouldArchiveAndDelete` (rows, devices, applications,
+earliest and latest date) and `wouldRemain` objects in place of the counts.
 
 ### DELETE /api/v1/admin/installs/clear-errors
 
@@ -1249,12 +1273,15 @@ Staleness is keyed on `devices.last_seen`, not on the installs row's
 matches nothing. Clearing rewrites the JSONB *and* recomputes the precomputed
 `cimian_errors` / `cimian_warnings` / `munki_errors` / `munki_warnings`
 columns in the same statement, because the dashboard reads the columns.
+A device whose JSONB needed no change but whose counter columns disagree with
+it has only the counters rewritten; those are counted in `countersReconciled`.
 
 ```json
 {
   "success": true,
   "cleared": 12,
   "clearedByItemAge": 3,
+  "countersReconciled": 1,
   "itemAgeDays": 14.0,
   "clearedByItemAgeDevices": ["WS-0002"],
   "totalStale": 19,
@@ -1296,7 +1323,9 @@ the read caches when it finishes.
 }
 ```
 
-`sample` holds at most 50 rows whose counters moved.
+`sample` holds at most 50 rows whose counters moved, and `countersMoved` is
+the length of `sample`, so it also stops at 50. `changed` is the full count of
+rewritten rows.
 
 ### GET /api/v1/admin/orphans
 

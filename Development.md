@@ -32,9 +32,11 @@ export APP_ENV=development
 export DISABLE_AUTH=true
 ```
 
-The startup guard refuses `DISABLE_AUTH` unless `APP_ENV` names a non-prod
-environment **and** no auth secrets are configured, so unset
-`REPORTMATE_PASSPHRASE` and `API_INTERNAL_SECRET` in the shell you use for it.
+`APP_ENV=development` is what makes this work. With `APP_ENV` set to
+`development`, `dev`, `local`, `test` or `testing` the startup guard always
+allows `DISABLE_AUTH`. With `APP_ENV` unset it refuses to boot as soon as
+`REPORTMATE_PASSPHRASE` or `API_INTERNAL_SECRET` is configured, and with a
+production or staging `APP_ENV` it always refuses.
 
 ## Tests
 
@@ -113,7 +115,8 @@ credentials live in `alembic.ini`.
 python scripts/export_openapi.py
 ```
 
-Writes `docs/api/openapi.json` and prints an endpoint count per tag. The
+Writes `docs/api/openapi.json` and prints the path count and an endpoint count
+per tag. The
 security schemes are injected by a custom `openapi()` in `main.py`, because
 authentication is enforced by a dependency rather than by FastAPI's security
 utilities and so would not otherwise appear in the schema.

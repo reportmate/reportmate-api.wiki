@@ -44,7 +44,13 @@ services:
       POSTGRES_USER: reportmate
       POSTGRES_PASSWORD: password
       POSTGRES_DB: reportmate
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
 ```
+
+`init.sql` is the deployment schema that creates `devices`, `events` and the
+module tables, which the API's own migrations do not; take it from
+`schema/init.sql` in selfhosted-docker-reportmate. See [[Data-Model]].
 
 A fuller stack, including the dashboard, is in
 [selfhosted-docker-reportmate](https://github.com/reportmate/selfhosted-docker-reportmate).
@@ -62,7 +68,7 @@ deploying the new image.
 Two consequences worth knowing:
 
 - Migration failure is **logged, not fatal**. The app still starts and can still serve reads. The readiness probe, not the migration, is the source of truth for whether the database is usable — so watch for `[STARTUP] Migrations failed:` in the logs rather than assuming a healthy container means a migrated schema.
-- Every replica runs it. The statements are idempotent and Alembic takes its own lock, but a rolling deploy of N replicas means N attempts.
+- Every replica runs it, and nothing coordinates replicas. The statements use `IF NOT EXISTS` / `IF EXISTS` so a repeat is a no-op, but a rolling deploy of N replicas means N attempts.
 
 Migration `0009` swaps the partial unique index on `events(device_id,
 module_id)` for a plain one, and `0010` and `0011` create small tables; none

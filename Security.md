@@ -54,7 +54,7 @@ resolved:
 | `ingest` | POST |
 | `admin` | PUT, PATCH, DELETE, and anything whose path contains `/admin` |
 
-The scope is derived from the request, not declared per route. Two
+The scope is derived from the request, not declared per route. Three
 consequences:
 
 - `POST /api/v1/admin/usage-history/reset-baseline` needs `admin`, not `ingest`, because of the path.

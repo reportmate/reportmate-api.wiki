@@ -25,16 +25,16 @@ connection to PostgreSQL. There is no ORM and no background worker.
 
 ## Request path
 
-Middleware is added in `main.py` and executes outermost-first in the reverse
-of the order it was added:
+Middleware is added in `main.py`; the last one added is the outermost. A
+request passes through them in this order:
 
-1. **CORS** — origins come from `CORS_ORIGINS`; the list is empty by default, so cross-origin browser calls are refused until you configure it.
-2. **Request ID** — honours an inbound `X-Request-ID` or mints a 12-hex-character one, binds it to a contextvar for logging, and echoes it on the response.
-3. **Metrics** — counts and times every request except the metrics scrape itself, labelled by matched route template rather than raw path so serial numbers cannot explode label cardinality.
-4. **Rate limit** — see [[Security]]. Returns 429 before the handler runs.
-5. **GZip** — compresses responses over 1024 bytes.
-6. **ETag** — buffers successful `/api/v1/` GET bodies, hashes them into a weak ETag, and returns an empty 304 when `If-None-Match` matches.
-7. **Route handler** — with `verify_authentication` as a dependency on every route except `/health`, `/health/live`, `/health/ready`, and `/auth/config`.
+1. **Request ID** — honours an inbound `X-Request-ID` or mints a 12-hex-character one, binds it to a contextvar for logging, and echoes it on the response.
+2. **Metrics** — counts and times every request except the metrics scrape itself, labelled by matched route template rather than raw path so serial numbers cannot explode label cardinality.
+3. **Rate limit** — see [[Security]]. Returns 429 before the handler runs.
+4. **GZip** — compresses responses over 1024 bytes.
+5. **ETag** — buffers successful `/api/v1/` GET bodies, hashes them into a weak ETag, and returns an empty 304 when `If-None-Match` matches.
+6. **CORS** — origins come from `CORS_ORIGINS`; the list is empty by default, so cross-origin browser calls are refused until you configure it. Allowed methods are `GET`, `POST`, `PATCH`, `DELETE` and `OPTIONS`.
+7. **Route handler** — with `verify_authentication` as a dependency on every route except `/`, `/health`, `/health/live`, `/health/ready`, and `/auth/config`.
 
 ETag sits inside GZip so the tag is computed over the uncompressed body and a
 304 skips compression entirely. Rate limiting sits outside so a 429 still

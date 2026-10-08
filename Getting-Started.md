@@ -5,14 +5,20 @@ PostgreSQL database the container can reach.
 
 ## 1. Start a database
 
-Any PostgreSQL 13+ server works. For a throwaway one:
+The API's migrations create only the tables it owns. `devices`, `events` and
+the collection-module tables come from the deployment's schema (see
+[[Data-Model]]), so a bare PostgreSQL server needs that schema loaded first.
+The Docker Compose repo publishes it as `schema/init.sql`:
 
 ```
-docker run -d --name reportmate-db -p 5432:5432 \
-  -e POSTGRES_USER=reportmate \
-  -e POSTGRES_PASSWORD=password \
-  -e POSTGRES_DB=reportmate \
-  postgres:16
+curl -fsSLO https://raw.githubusercontent.com/reportmate/selfhosted-docker-reportmate/main/schema/init.sql
+```
+
+Start a throwaway server that runs it on first boot. CI tests against
+PostgreSQL 16.
+
+```
+docker run -d --name reportmate-db -p 5432:5432 -e POSTGRES_USER=reportmate -e POSTGRES_PASSWORD=password -e POSTGRES_DB=reportmate -v "$PWD/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro" postgres:16
 ```
 
 ## 2. Run the API
@@ -21,11 +27,7 @@ docker run -d --name reportmate-db -p 5432:5432 \
 because managed cloud databases demand it.
 
 ```
-docker run --rm -p 8000:8000 \
-  -e DATABASE_URL=postgresql://reportmate:password@host.docker.internal:5432/reportmate \
-  -e DB_SSL=false \
-  -e REPORTMATE_PASSPHRASE=changeme \
-  ghcr.io/reportmate/reportmate-api:latest
+docker run --rm -p 8000:8000 -e DATABASE_URL=postgresql://reportmate:password@host.docker.internal:5432/reportmate -e DB_SSL=false -e REPORTMATE_PASSPHRASE=changeme ghcr.io/reportmate/reportmate-api:latest
 ```
 
 On startup the container runs Alembic migrations to head, then serves on port
@@ -54,7 +56,8 @@ A healthy response:
 
 ## 4. Make an authenticated call
 
-Every route except the three health probes requires a credential. The
+Every route except `/`, the three health probes and `/api/v1/auth/config`
+requires a credential. The
 passphrase you set above is the simplest one.
 
 ```

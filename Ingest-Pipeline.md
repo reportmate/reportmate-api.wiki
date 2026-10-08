@@ -8,7 +8,7 @@ PostgreSQL. This is the only write path a device has.
 ```json
 {
   "metadata": {
-    "deviceId": "4c6f8f5a-1d2e-4f80-9a11-0b1c2d3e4f50",
+    "deviceId": "11111111-2222-3333-4444-555555555555",
     "serialNumber": "WS-0001",
     "collectedAt": "2026-01-15T08:54:40+00:00",
     "clientVersion": "2026.01.09.1420",
@@ -103,8 +103,11 @@ If the request carries an `Idempotency-Key`, it is inserted into
 conflict means this is a replay: the transaction is rolled back and the client
 gets `{"status": "duplicate", "idempotent": true, ...}` without reprocessing.
 
-The key row commits with the submission, so a submission that fails rolls its
-key back and the retry processes normally.
+The key row is committed together with the device upsert, which is the first
+commit of the request. A submission that fails before that point rolls its key
+back and the retry processes normally. Module writes commit one by one after
+it, so a submission that fails later keeps its key, and a retry carrying the
+same key is acknowledged as a duplicate.
 
 ## Stage 7: upsert the device
 
