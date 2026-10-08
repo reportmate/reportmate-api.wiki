@@ -79,19 +79,34 @@ internal secret bypasses them entirely.
 
 Both purges run opportunistically on roughly 2% of failure writes.
 
+## Usage client floor
+
+Oldest agent build whose application usage figures are trusted. A check-in
+from an older dated build (`YYYY.MM.DD.HHMM`) is stored as usual except for
+`applications.dailyUsageHistory`, which is dropped and recorded as a
+`usage_client_too_old` ingest failure at status 200. A missing or non-dated
+client version is never judged, so a metadata gap does not drop usage from a
+current client.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `USAGE_MIN_CLIENT_VERSION` | `2026.08.28.0000` | Floor for macOS and any platform that is not Windows. |
+| `USAGE_MIN_CLIENT_VERSION_WINDOWS` | `2026.09.02.0926` | Floor for Windows. |
+
 ## Everything else
 
 | Variable | Default | What it does |
 |---|---|---|
 | `CORS_ORIGINS` | empty | Comma-separated allowed origins. Empty means no cross-origin browser access. |
 | `EVENTS_CONNECTION` | unset | Azure Web PubSub connection string for real-time event broadcast and `GET /api/v1/negotiate`. Without it both degrade gracefully. |
+| `RESPONSE_CACHE_MAX_ENTRIES` | `256` | Ceiling on the in-process response cache. Past it, the oldest entry is evicted first. |
 
 ## Not configurable
 
 Worth knowing because you may expect a knob and there is not one:
 
 - Event retention is 30 days and idempotency-key retention is 7 days, both hard-coded in `routers/events.py` and purged on roughly 1% of ingests.
-- Response cache TTLs (15–120s per namespace) are a table in `dependencies.py`.
+- Response cache TTLs (15–120s per namespace) are a table in `dependencies.py`. Only the entry cap is configurable.
 - The stale-agent threshold on `/api/v1/installs/filters` is 1 day.
 - The certificate search hard limit is 10000.
 - The "on campus" DNS servers and address prefixes used by `/api/v1/hardware` are constants in `routers/fleet.py`.

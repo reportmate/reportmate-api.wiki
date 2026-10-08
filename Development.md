@@ -69,7 +69,7 @@ before you change things:
 
 | Test | What it enforces |
 |---|---|
-| `test_route_auth.py` | Every route on every router depends on `verify_authentication`, except an explicit allowlist of `/health`, `/health/live`, `/health/ready`. |
+| `test_route_auth.py` | Every route on every router depends on `verify_authentication`, except an explicit allowlist of `/health`, `/health/live`, `/health/ready`, and `/auth/config`. A new router module has to be added to the test's router list. |
 | `test_dockerfile.py` | The Dockerfile copies what the app needs. Adding a new top-level module means adding a `COPY` line. |
 | `test_migrations.py` | The Alembic chain applies against a real database. |
 | `test_openapi_security.py` | The published schema advertises the auth schemes. |
@@ -88,7 +88,7 @@ before you change things:
 alembic revision -m "what it does"
 ```
 
-Revision ids in this repo are sequential four-digit strings (`0001`…`0008`),
+Revision ids in this repo are sequential four-digit strings (`0001`…`0011`),
 not hashes; follow that. Migrations are raw SQL through `op.execute` — there
 is no ORM metadata to autogenerate against, and `target_metadata` is `None` on
 purpose.
@@ -120,9 +120,18 @@ utilities and so would not otherwise appear in the schema.
 
 ## CI
 
-`.github/workflows/build.yml` runs the test job against a `postgres:16`
-service on every push to `main`, every PR, and every `v*` tag; the build job
-then builds and pushes the image to GHCR (skipped on pull requests).
+`.github/workflows/build.yml` has three jobs, run on every push to `main`,
+every PR, and every `v*` tag:
+
+| Job | What it does |
+|---|---|
+| `test` | `pytest -rs` against a `postgres:16` service container, so the SQL-level tests run rather than skip. |
+| `openapi` | Runs `scripts/export_openapi.py`, fails if the spec has fewer than 50 paths or no security schemes, and uploads `docs/api/openapi.json` as the `openapi` artifact for that commit. |
+| `build` | After `test` passes, builds the `linux/amd64` image and pushes it to GHCR. Pull requests build without pushing. |
+
+The [reportmate-website](https://github.com/reportmate/reportmate-website)
+repo exports the same file from `main` on its own schedule and publishes it at
+`/openapi.json`, so integrators read the deployed contract.
 
 ## Contributing
 

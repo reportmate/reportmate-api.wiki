@@ -5,7 +5,7 @@ One container image, one PostgreSQL database. Nothing else is required.
 ## The image
 
 Published to `ghcr.io/reportmate/reportmate-api` on every push to `main` and
-every `v*` tag. Tags follow the branch, the PR, the semver version and
+every `v*` tag, after the test job passes. Tags follow the branch, the PR, the semver version and
 major.minor, the long commit SHA, and `latest` on the default branch. Built
 for `linux/amd64`.
 
@@ -63,6 +63,10 @@ Two consequences worth knowing:
 
 - Migration failure is **logged, not fatal**. The app still starts and can still serve reads. The readiness probe, not the migration, is the source of truth for whether the database is usable — so watch for `[STARTUP] Migrations failed:` in the logs rather than assuming a healthy container means a migrated schema.
 - Every replica runs it. The statements are idempotent and Alembic takes its own lock, but a rolling deploy of N replicas means N attempts.
+
+Migration `0009` swaps the partial unique index on `events(device_id,
+module_id)` for a plain one, and `0010` and `0011` create small tables; none
+of them rewrites existing rows.
 
 Migration `0008` drops twelve GIN indexes. A plain `DROP INDEX` is a catalog
 change plus a file unlink — it takes an `ACCESS EXCLUSIVE` lock for

@@ -133,13 +133,64 @@ skipped — the rest of the check-in still lands.
 
 Two modules have side effects:
 
-- **installs** — when the data changed, the four dashboard counters are recomputed from the payload and written in the same transaction. Cimian items count as errors on a `currentStatus` matching error/failed/problem/install-error or equal to `needs_reinstall`, and as warnings on warning/needs-attention. Munki problems arrive differently: on the item as `lastWarning` / `lastError` / `currentStatus`, or on the run as `warningItems` / `errorItems` arrays or the legacy semicolon-joined strings. Item-level counts win; the run-level list is the fallback so a device with an unattributable failure still registers.
+- **installs** — classified before it is stored. See the next section.
 - **system** — `devices.os_name`, `os_version`, and `os` are updated from `operatingSystem`.
+
+### Classifying managed-software items
+
+`install_status.py` holds the one definition of an install item's state, and
+it applies identically to Munki (macOS) and Cimian (Windows). Ingest runs it
+before the installs module is written, stores the answer on each item as
+`reportmateStatus`, and, when the data changed, writes the four dashboard
+counters computed from the same answer in the same transaction. Nothing
+downstream re-derives the state.
+
+First, transient network failures are removed. A Mac that sleeps or leaves
+the network mid-run cannot fetch its catalog or manifest and reports an error
+that clears on the next run. Run-level catalog and manifest fetch failures,
+and the `Error during updatecheck:` line that repeats their reason, are
+suppressed when they carry one of the six transient NSURLError codes (-1001,
+-1003, -1004, -1005, -1006, -1009) or their localized descriptions. A bare
+`Could not download catalog` line is suppressed only when no HTTP-error line
+for the same catalog accompanies it, so a catalog that is genuinely missing
+still reports. An item's own download failure stays with the item. What is
+removed is kept under `transientProblems` on the munki section and
+`transient_items` on the session, and the run's status is re-derived from what
+remains.
+
+Then each item is placed on one ladder:
+
+1. `currentStatus` / `mappedStatus` is the tool's verdict. Error, Warning, Installed, and Removed settle it.
+2. Pending is the exception: an install is still owed, so `lastError` / `lastWarning` still count.
+3. With no verdict, `lastAttemptStatus` and then `lastError` / `lastWarning` decide.
+
+`lastError` and `lastWarning` count only when the run itself reported them —
+the item has `lastSeenInSession` — or when the payload has no sessions at all.
+A status of `Install Loop` is an error; the bare install-loop flag is a
+warning. `Not Installed` and `Not Available` are warnings. Pending is never
+counted as a warning. Anything the ladder cannot place is left unclassified.
+
+Counting per platform: item-level errors and warnings win, and the run's
+`errorItems` / `warningItems` (or the legacy strings) stand in only when no
+item carried one. A package that the latest session's run events show failing,
+and that no item already reports a problem for, adds an error; Cimian's item
+list does not reliably mark a failed install, and the events feed already
+shows it.
+
+When the classifier changes, `POST /api/v1/admin/installs/reclassify` applies
+it to rows already stored.
 
 ## Stage 9: accumulate usage
 
 If the applications module carries `dailyUsageHistory`, each entry is upserted
 into `usage_history` on `(device_id, date, app_name)`.
+
+A client whose dated build is older than its platform's usage floor
+(`USAGE_MIN_CLIENT_VERSION`, or `USAGE_MIN_CLIENT_VERSION_WINDOWS` for
+Windows) has its `dailyUsageHistory` dropped and recorded as
+`usage_client_too_old` at status 200. Those builds predate counting fixes, and
+their rows would be written into the table permanently. The rest of the
+check-in is stored. See [[Configuration]].
 
 **Both clients send window deltas, not cumulative-today totals**, so the
 upsert accumulates rather than replaces. The second POST of the day for the
@@ -182,10 +233,21 @@ already resolved is not overwritten.
 
 ## Stage 11: store events
 
-Each entry in `events` becomes a row with its own `details` only; module
-payloads live in the module tables. An event with `moduleId` of `os_update`
-upserts on `(device_id, module_id)`, so a device carries one rather than a
-history.
+When the payload carries an installs module, it is a fresh managed-software
+run, and the previous run's events no longer describe the device. Before
+inserting, the device's events under `installs`, `managedinstalls`, or
+`munkireport` are deleted — along with older unnamed `success` / `warning` /
+`error` events, which only the managed-software path emits — as long as they
+are not newer than this payload's `collectedAt`. That happens even when the
+new run sent no events, which is exactly when a stale error would otherwise
+stay on the device.
+
+Each entry in `events` then becomes a row with its own `details` only; module
+payloads live in the module tables. A `success` / `warning` / `error` event
+with no `moduleId` that arrives alongside an installs module is stored under
+`installs`, so the next run supersedes it. A run's error or warning event is
+dropped when the only problems it announced were suppressed as transient. A
+new `os_update` event replaces the device's previous one.
 
 When the payload carries no events **and** no installs module, the server
 writes one fallback `info` event summarising the collection. When an installs
@@ -196,12 +258,17 @@ client defect rather than papered over.
 Each stored event is broadcast to Web PubSub if `EVENTS_CONNECTION` is
 configured. A broadcast failure is logged and ignored.
 
+Immediately before the final commit, the device's row in
+`device_ingest_state` is stamped with the server's current time. That is what
+`GET /api/v1/events/failures` reads to decide whether a dropped upload was
+followed by one the server accepted.
+
 ## Stage 12: retention
 
 On roughly 1% of ingests a daemon thread purges events older than 30 days in
 batches of 50 000 and idempotency keys older than 7 days. It runs off the
-request path with its own connection: an inline multi-second `DELETE` here
-previously stalled the event loop and the health probes.
+request path with its own connection, because an inline multi-second `DELETE`
+on this async endpoint would stall the event loop and the health probes.
 
 Caches are deliberately **not** invalidated on ingest. See [[Architecture]].
 

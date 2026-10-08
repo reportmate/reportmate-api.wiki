@@ -22,7 +22,8 @@ The required scope is derived from the request, not declared per route:
 
 Legacy credentials (passphrase, internal secret, trusted Easy Auth principal)
 carry all three scopes. API keys and OIDC tokens carry only what they were
-granted. See [[Security]].
+granted. `GET /api/v1/auth/config` tells a client which of these a deployment
+accepts, without a credential. See [[Security]].
 
 ## Route index
 
@@ -34,6 +35,7 @@ granted. See [[Security]].
 | GET | `/api/v1/health` | none | Status plus a database round-trip |
 | GET | `/api/v1/health/live` | none | Liveness; checks nothing |
 | GET | `/api/v1/health/ready` | none | Readiness; 503 when the database is unreachable |
+| GET | `/api/v1/auth/config` | none | Accepted credentials and the OIDC issuer and audience |
 | GET | `/api/v1/negotiate` | `read` | Web PubSub client access token |
 | GET | `/api/v1/metrics` | `read` | Prometheus exposition (hidden from OpenAPI) |
 
@@ -92,7 +94,13 @@ granted. See [[Security]].
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/api/v1/dashboard` | `read` | Devices, install stats, and recent events in one call |
-| GET | `/api/v1/stats/installs` | `read` | Aggregated install error/warning counters |
+
+### Inventory state
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/v1/inventory-state` | `read` | Every device's asset-inventory state, keyed by serial |
+| PUT | `/api/v1/inventory-state` | `admin` | Bulk write of inventory states from an asset inventory system |
 
 ### Settings
 
@@ -120,6 +128,9 @@ though it holds the `admin` scope.
 | POST | `/api/v1/admin/usage-history/reset-baseline` | `admin` | Archive and delete usage rows before a cutoff |
 | DELETE | `/api/v1/admin/usage-history/cleanup` | `admin` | Delete usage rows past a retention window |
 | DELETE | `/api/v1/admin/installs/clear-errors` | `admin` | Clear stale install error/warning state |
+| POST | `/api/v1/admin/installs/reclassify` | `admin` | Re-run the install-item classifier over stored rows |
+| GET | `/api/v1/admin/orphans` | `admin` | Module rows whose device row does not exist |
+| DELETE | `/api/v1/admin/orphans` | `admin` | Delete the module and event rows of named orphaned device ids |
 | GET | `/api/v1/debug/database` | `read` | Duplicate, orphan, and table-size diagnostics |
 
 `/api/v1/debug/database` does not contain `/admin` in its path, so under the
@@ -136,6 +147,26 @@ given the endpoint returns the full set and only the totals are emitted.
 **Archived devices.** Every fleet and device-list endpoint takes
 `includeArchived` (default `false`). Archived devices keep all their data but
 are hidden from the default views.
+
+**Inventory state.** When an asset inventory system has written a state for a
+device (see `PUT /api/v1/inventory-state`), the device list, the device
+record, the dashboard, and every per-device fleet report carry it as
+`inventoryState`. Rows with no state omit the key on the fleet reports and
+carry `null` on the device record and the dashboard. A device in `storage` is
+expected to be silent: it stays listed and searchable, but the dashboard, the
+stale-agent list, and the collection-health buckets count it apart.
+
+```json
+{
+  "inventoryState": {
+    "state": "storage",
+    "storageLocation": "Store Room 2",
+    "leaseNumber": "L-0042",
+    "assetTag": "ACME-11482",
+    "updatedAt": "2026-01-15T06:00:00+00:00"
+  }
+}
+```
 
 **Conditional GET.** Successful `/api/v1/` GETs carry a weak `ETag`. Send it
 back as `If-None-Match` to get an empty 304.
@@ -336,7 +367,9 @@ the wall clock, so it is not a duration you can present as one.
 | `offset` | int | `0` | |
 
 Returns a bare JSON array — one object per device, not an envelope. Emits
-pagination headers. The `network.onCampus` and `network.campusDns` booleans
+pagination headers. Each storage entry is slimmed to its summary fields;
+`volumeLetters` lists the volume letters on that disk where the Windows client
+reports them, which is how the system disk is labelled. The `network.onCampus` and `network.campusDns` booleans
 are computed from a hard-coded list of internal DNS servers and address
 prefixes in `routers/fleet.py`; change those constants for your own network or
 ignore the fields.
@@ -353,7 +386,18 @@ ignore the fields.
     "model": "Precision 5000",
     "processor": { "name": "Acme Core 9", "cores": 16 },
     "memory": { "totalGB": 64 },
-    "storage": [{ "name": "Disk 0", "sizeGB": 2048, "freeGB": 761 }],
+    "storage": [
+      {
+        "name": "Acme NVMe 2TB",
+        "type": "SSD",
+        "capacity": 2048408248320,
+        "freeSpace": 817112494080,
+        "health": "Healthy",
+        "interface": "NVMe",
+        "isInternal": true,
+        "volumeLetters": ["C:"]
+      }
+    ],
     "graphics": [{ "name": "Acme GX 4000" }],
     "osName": "Windows 11 Enterprise",
     "osVersion": "10.0.26100",
@@ -380,13 +424,25 @@ ignore the fields.
 `/api/v1/inventory`, `/api/v1/peripherals`, `/api/v1/identity`,
 `/api/v1/profiles`, `/api/v1/installs`, and `/api/v1/installs/full` take the
 same three parameters and likewise return a bare array. Their objects carry
-the module's own fields plus the same inventory context.
+the module's own fields plus the same inventory context, and `inventoryState`
+where one is recorded.
+
+`/api/v1/system` also carries `installedUpdates`: up to 100 installed OS
+updates per device, each projected to `id` (the KB or hotfix id), `title`, and
+`installedOn`, whichever spelling the client reported them in.
+
+`/api/v1/installs/full` puts `collectedAt` on each device's `installs` object.
+That is when the installs module was last ingested, which is not the device's
+`lastSeen`: other modules check in more often, and the installs module only
+refreshes after a managed-software session that did work.
 
 ### GET /api/v1/installs
 
 Flattens each device's managed-install items into one record per item, from
 both the Cimian (Windows) and Munki (macOS) sections. The `source` field says
-which produced the row.
+which produced the row. Stored items also carry `reportmateStatus`, the state
+ingest decided for them (see [[Ingest-Pipeline]]); this projection passes the
+client's `currentStatus` through.
 
 ```json
 [
@@ -421,7 +477,10 @@ Builds the filter vocabulary for the installs view and, alongside it, finds
 devices that are still checking in but whose management agent has stopped
 running. Those carry no errors or warnings — their records simply froze — so
 no per-item metric surfaces them. The threshold is one day between the
-device's last check-in and its agent's last run.
+device's last check-in and its agent's last run. Devices an inventory reports
+as in `storage` are left out of `staleAgents` and counted in
+`storageDeviceCount`; every entry in `devices` carries `inventoryState` where
+one is recorded.
 
 ```json
 {
@@ -442,6 +501,7 @@ device's last check-in and its agent's last run.
   "staleAgents": [
     { "serialNumber": "WS-0002", "deviceName": "design-lab-02", "staleDays": 6.4 }
   ],
+  "storageDeviceCount": 7,
   "devices": []
 }
 ```
@@ -653,6 +713,9 @@ Each device falls into one of four buckets by the date of its most recent
 `usage_history` row: `healthy` (within `freshDays`), `stale` (within
 `staleDays`), `dark` (older), or `never` (no usage rows at all). `darkDevices`
 lists the `dark` and `never` devices, `never` first, then longest-gone first.
+Devices an inventory reports as in `storage` sit outside all four buckets and
+outside `totalDevices`; they are counted in `summary.storage` and kept off the
+dark list.
 
 ```json
 {
@@ -663,6 +726,7 @@ lists the `dark` and `never` devices, `never` first, then longest-gone first.
     "stale": 24,
     "dark": 5,
     "never": 3,
+    "storage": 7,
     "freshDays": 7,
     "staleDays": 30
   },
@@ -711,6 +775,12 @@ Returns a bare array of certificate records with `commonName`, `issuer`,
 Sweeps one management tool's log tails across the fleet and returns matching
 lines. With `summary=true` it also groups messages into fleet-wide patterns so
 the same fault on a hundred devices is counted once.
+
+A line in the shape `[yyyy-MM-dd HH:mm:ss] LEVEL  message` (the level token may
+be bracketed and in any case) is classified by that token alone, so an `INFO`
+line that mentions a failure is not counted as an error. Other shapes,
+including CMTrace records, are classified by level words and markers in the
+line.
 
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
@@ -872,7 +942,7 @@ that were never registered.
 | Value | Meaning |
 |---|---|
 | `accepted` | Recorded below HTTP 400. The check-in got in; the row exists to keep a client defect visible. |
-| `retried` | A transport failure (`upload_aborted`, `body_unreadable`, `empty_body`) on a device that has checked in successfully since. |
+| `retried` | A transport failure (`upload_aborted`, `body_unreadable`, `empty_body`) on a device whose next check-in the server accepted after the failure. Acceptance is judged by server receipt time (`device_ingest_state`), not by the client's `collectedAt`, because a retry carries the same collection timestamp as the upload that dropped. |
 | `rejected` | Turned away, with nothing since. These are the devices whose data genuinely did not arrive. |
 
 ```json
@@ -919,15 +989,32 @@ One call replacing the ten the dashboard would otherwise make.
 | `eventsLimit` | int | `200` | 1–500, applied per event type |
 | `includeArchived` | bool | `false` | |
 
+Each device carries a `status` derived from `lastSeen`: `online`, `idle`
+after an hour, `offline` after a day. `installStats` is a plain aggregate over
+the four precomputed counter columns on `installs`, split by platform, and
+counts both items and devices. Devices an inventory reports as in `storage`
+stay in `devices` but are left out of `totalDevices` and `installStats`, and
+are counted in `storageDevices`.
+
 ```json
 {
   "devices": [],
   "totalDevices": 412,
+  "storageDevices": 7,
   "installStats": {
     "devicesWithErrors": 9,
     "devicesWithWarnings": 41,
-    "totalFailedInstalls": 14,
-    "totalWarnings": 88
+    "winDevicesWithErrors": 6,
+    "winDevicesWithWarnings": 30,
+    "macDevicesWithErrors": 3,
+    "macDevicesWithWarnings": 11,
+    "totalErrorItems": 14,
+    "totalWarningItems": 88,
+    "winErrorItems": 10,
+    "winWarningItems": 70,
+    "macErrorItems": 4,
+    "macWarningItems": 18,
+    "hasInstallData": true
   },
   "events": [],
   "totalEvents": 200,
@@ -935,20 +1022,80 @@ One call replacing the ten the dashboard would otherwise make.
 }
 ```
 
-### GET /api/v1/stats/installs
+### GET /api/v1/auth/config
 
-No parameters. Counts Cimian item statuses and Munki item statuses plus
-run-level message strings, so a Mac whose problem is a preflight failure with
-no named item still contributes.
+Anonymous. Describes which credentials this deployment accepts and, when OIDC
+is on, the issuer and audience a client needs to mint a bearer token. Nothing
+in it is secret: the issuer and audience are the same values every token
+carries in its claims. A client reads `oidc.audience` and requests a token for
+that resource.
 
 ```json
 {
-  "devicesWithErrors": 9,
-  "devicesWithWarnings": 41,
-  "totalFailedInstalls": 14,
-  "totalWarnings": 88,
-  "lastUpdated": "2026-01-15T09:00:00+00:00"
+  "credentials": ["Authorization: Bearer", "X-API-Key", "X-Client-Passphrase"],
+  "oidc": {
+    "enabled": true,
+    "issuers": ["https://login.example.com/00000000-0000-0000-0000-000000000000/v2.0"],
+    "audience": "api://reportmate",
+    "audiences": ["api://reportmate"]
+  }
 }
+```
+
+With OIDC off, `credentials` omits the bearer entry, `enabled` is `false`, the
+lists are empty, and `audience` is `null`.
+
+### GET /api/v1/inventory-state
+
+Every recorded state, keyed by upper-cased serial number, with per-state
+counts.
+
+```json
+{
+  "devices": {
+    "WS-0002": {
+      "state": "storage",
+      "storageLocation": "Store Room 2",
+      "leaseNumber": "L-0042",
+      "assetTag": "ACME-11483",
+      "updatedAt": "2026-01-15T06:00:00+00:00"
+    }
+  },
+  "total": 1,
+  "counts": { "checked_out": 0, "storage": 1, "decommissioning": 0 }
+}
+```
+
+### PUT /api/v1/inventory-state
+
+Written by an asset inventory system, which knows what ReportMate cannot: that
+a silent device is on a shelf rather than lost. Needs the `admin` scope.
+
+```json
+{
+  "devices": [
+    { "serialNumber": "WS-0002", "state": "storage", "storageLocation": "Store Room 2", "leaseNumber": "L-0042", "assetTag": "ACME-11483" },
+    { "serialNumber": "WS-0001", "state": "checked_out" }
+  ],
+  "replace": true
+}
+```
+
+| Field | Notes |
+|---|---|
+| `serialNumber` | Required. Trimmed and upper-cased before storage. |
+| `state` | Required. `checked_out`, `storage`, or `decommissioning`. |
+| `storageLocation`, `leaseNumber`, `assetTag` | Optional. |
+| `replace` | Default `false`. With `true`, the payload is the whole truth: every serial left out loses its state. |
+
+A repeated serial in one payload keeps its last entry. More than 20 000
+devices in one write is a 413. `replace: true` with an empty list is a 400,
+because an empty answer from an inventory is nearly always a failed read on
+the other side rather than a fleet with nothing in it. A write invalidates
+every cache.
+
+```json
+{ "written": 2, "cleared": 5, "replace": true }
 ```
 
 ### GET /api/v1/settings
@@ -1013,9 +1160,12 @@ no such key exists.
 
 ### DELETE /api/v1/device/{serial_number}
 
-Requires `?confirm=true`; without it the call is a 400. Deletes the device
-row, cascading to module and event rows, and explicitly removes the device's
-`usage_history` rows, which have no foreign key.
+Requires `?confirm=true`; without it the call is a 400. Nothing cascades: no
+module table declares a foreign key to `devices`, so the endpoint deletes the
+device's rows from every module table, `events`, and `usage_history`
+explicitly before removing the device row. `deletedData.modules` is the
+per-table row count surveyed before the delete; `totalModuleRecords` is the
+number of module rows actually removed.
 
 ```json
 {
@@ -1065,6 +1215,11 @@ Export closed months if you need the record to outlive your backup window.
 | `before` | string | required | Archive and remove rows dated before this `YYYY-MM-DD` |
 | `confirm` | bool | `false` | Without it you get a preview and nothing is changed |
 | `reason` | string | `""` | Stored on the archived rows so a batch can be identified later |
+| `device` | string, repeatable | none | Limit the reset to these serial numbers |
+
+`device` limits the reset to the named serial numbers; repeat the parameter
+for several (`?device=WS-0001&device=WS-0002`). Use it when one client build
+wrote bad rows and the rest of the fleet is sound.
 
 Destructive on the live reporting table. Rows are copied verbatim into
 `usage_history_archive` before deletion. Runs on an unpooled connection with a
@@ -1107,6 +1262,88 @@ columns in the same statement, because the dashboard reads the columns.
   "cutoffDate": "2026-01-05T09:04:22+00:00",
   "clearedDevices": ["WS-0002"],
   "timestamp": "2026-01-15T09:04:22+00:00"
+}
+```
+
+### POST /api/v1/admin/installs/reclassify
+
+| Parameter | Type | Default | Notes |
+|---|---|---|---|
+| `batch` | int | `200` | 1–1000. Rows read per batch. |
+| `limit` | int | none | Stop after this many rows, for a rehearsal against part of the fleet. |
+
+Every stored install item carries the state ingest decided for it, and the
+four counter columns are stamped at the same moment, so a change to the
+classifier reaches a device only when it next reports. This applies the
+current classifier to what is already stored. It calls the same two functions
+ingest calls, and is idempotent: a row whose stamps and counters already match
+is not rewritten. It is manual and batched, never scheduled, and invalidates
+the read caches when it finishes.
+
+```json
+{
+  "success": true,
+  "scanned": 412,
+  "changed": 18,
+  "countersMoved": 4,
+  "sample": [
+    {
+      "device_id": "WS-0002",
+      "before": { "cimian_errors": 0, "cimian_warnings": 2, "munki_errors": 0, "munki_warnings": 0 },
+      "after": { "cimian_errors": 1, "cimian_warnings": 1, "munki_errors": 0, "munki_warnings": 0 }
+    }
+  ]
+}
+```
+
+`sample` holds at most 50 rows whose counters moved.
+
+### GET /api/v1/admin/orphans
+
+| Parameter | Type | Default | Notes |
+|---|---|---|---|
+| `samples` | int | `5` | 0–50 device ids listed per table |
+
+Every fleet query joins a module table back to `devices`, so a module row
+whose device row is gone contributes to nothing while still sitting in the
+table. This counts them per module table and reports what the orphaned
+`installs` rows would have added to the dashboard's error and warning tiles.
+Read-only.
+
+```json
+{
+  "success": true,
+  "totalOrphanedRows": 6,
+  "tables": {
+    "installs": { "orphanedRows": 1, "sample": ["TEST-0001"] },
+    "system": { "orphanedRows": 1, "sample": ["TEST-0001"] },
+    "hardware": { "orphanedRows": 0 }
+  },
+  "hiddenByOrphanedInstalls": { "devices": 1, "errors": 5, "warnings": 0 },
+  "timestamp": "2026-01-15T09:04:22+00:00"
+}
+```
+
+### DELETE /api/v1/admin/orphans
+
+| Parameter | Type | Default | Notes |
+|---|---|---|---|
+| `device_ids` | string | required | Comma-separated device ids to clean up |
+| `confirm` | bool | `false` | Must be `true` |
+
+Deliberately not a blanket sweep: why a device row is missing decides whether
+its data should go, so the caller names the ids. Any id that still has a
+device row is refused with a 400 and nothing is deleted. The ids' rows are
+removed from every module table and from `events`. Irreversible.
+
+```json
+{
+  "success": true,
+  "deviceIds": ["TEST-0001"],
+  "totalRowsDeleted": 9,
+  "tables": { "installs": { "rows": 1 }, "system": { "rows": 1 }, "events": { "rows": 7 } },
+  "timestamp": "2026-01-15T09:04:22+00:00",
+  "warning": "This data cannot be recovered"
 }
 ```
 

@@ -5,7 +5,7 @@ probes is authenticated. This page describes the model as implemented.
 
 ## Credentials
 
-Four ways to authenticate. They are tried in this order, and the first that
+Five ways to authenticate. They are tried in this order, and the first that
 resolves a principal wins.
 
 | Credential | Header | Scopes |
@@ -59,6 +59,13 @@ consequences:
 
 - `POST /api/v1/admin/usage-history/reset-baseline` needs `admin`, not `ingest`, because of the path.
 - `GET /api/v1/debug/database` does **not** contain `/admin`, so a `read` credential reaches it. Bear that in mind when issuing read keys.
+- `PUT /api/v1/inventory-state` needs `admin` by method, so the asset inventory integration that writes it needs an admin-scoped key or token.
+
+Anonymous routes are an explicit allowlist, enforced by a test: the three
+health probes and `GET /api/v1/auth/config`. The last describes how to
+authenticate — the accepted headers and, when OIDC is on, the issuer and
+audience — and carries nothing that is not already in a token's claims or a
+401 body.
 
 A scope rejection is recorded as an ingest failure with reason
 `insufficient_scope`, so a misconfigured integration is visible rather than
@@ -99,6 +106,10 @@ algorithm-confusion attack where a token is signed with the public key.
 A valid token that maps to no scope is rejected, and the rejection is logged
 with the principal. Set `OIDC_DEFAULT_SCOPES` only if you deliberately want
 any authenticated token in the tenant to have a floor of access.
+
+A client discovers the audience to request a token for from
+`GET /api/v1/auth/config`, so nothing about the deployment needs to be stored
+on the client.
 
 Validation failures return `None` rather than raising, which keeps the reason
 out of the response — details are logged server-side only — and lets an

@@ -29,11 +29,13 @@ database is reachable, not whether it is at head.
 ## Everything returns 401
 
 ```
-{"error":"Unauthorized","detail":"Authentication required. Supply X-API-Key (per-client), X-Client-Passphrase (clients), or X-Internal-Secret (internal).","status_code":401}
+{"error":"Unauthorized","detail":"Authentication required. Supply X-API-Key (per-client), X-Client-Passphrase (clients), X-Internal-Secret (internal). See /api/v1/auth/config.","status_code":401}
 ```
 
-No credential was presented. Only `/api/v1/health`, `/api/v1/health/live`, and
-`/api/v1/health/ready` are anonymous.
+No credential was presented. When OIDC is on, the list starts with
+`Authorization: Bearer (OIDC sign-in)`. Only `/api/v1/health`,
+`/api/v1/health/live`, `/api/v1/health/ready`, and `/api/v1/auth/config` are
+anonymous; the last tells a client which credentials the deployment accepts.
 
 ```
 {"error":"Internal server error","detail":"..."}
@@ -117,6 +119,7 @@ Common reasons and what each means:
 | `malformed_json` | Read the transport note in `detail` — a `received` well below `declared` is a truncated upload, not a serializer bug. |
 | `rate_limited` | See above. |
 | `usage_write_failed` | The check-in succeeded but its usage rows were lost. |
+| `usage_client_too_old` | The check-in was stored, but the agent build is older than the usage floor, so its usage rows were dropped. Update the agent. |
 
 Also check `outcome`. The default view is `rejected` — turned away with
 nothing since. `retried` rows are dropped uploads whose retry landed and are
@@ -142,16 +145,33 @@ The dashboard sums the precomputed `cimian_errors` / `cimian_warnings` /
 `munki_errors` / `munki_warnings` columns on `installs`; `/installs/full`
 reads the JSONB. Ingest keeps them in step, and the `clear-errors` admin
 endpoint recomputes them in the same statement it rewrites the JSONB. If they
-have drifted, the fix is a check-in from the device or another
-`clear-errors` pass — not editing the JSONB directly.
+have drifted, or the classifier has changed since the rows were stored, run
+`POST /api/v1/admin/installs/reclassify` — not an edit to the JSONB.
+
+Two other gaps look like this. A device an inventory reports as in `storage`
+is left out of the dashboard's counts but still appears in `/installs/full`.
+And a module row whose device row is gone appears in neither, because every
+fleet query joins back to `devices`; `GET /api/v1/admin/orphans` reports those
+and what they would have added to the tiles.
+
+## A device shows an error that cleared hours ago
+
+Check `installs.collectedAt` on `/api/v1/installs/full`. The installs module
+only refreshes after a managed-software session that did work, so it can be
+older than the device's `lastSeen`. A run's events are replaced by the next
+run's, so the error goes when the next installs module arrives.
+
+A run that failed only because the device was offline does not show as an
+error at all: transient network failures are suppressed at ingest and kept
+under `transientProblems`. See [[Ingest-Pipeline]].
 
 ## Fresh data does not show up immediately
 
 Read responses are cached in process for 15–120 seconds depending on the
 endpoint, and the ingest path deliberately does not invalidate them. With
 several replicas, two consecutive requests can be served results a TTL apart.
-Admin and settings writes do invalidate, so those are visible on the next
-read.
+Admin, settings, and inventory-state writes do invalidate, so those are
+visible on the next read.
 
 ## A 500 with a reference id
 

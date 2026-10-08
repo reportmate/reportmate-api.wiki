@@ -1,7 +1,7 @@
 # Architecture
 
 How the application is put together: one FastAPI process, a stack of
-middleware, eight routers, an in-process response cache, and a pooled
+middleware, ten routers, an in-process response cache, and a pooled
 connection to PostgreSQL. There is no ORM and no background worker.
 
 ## Repository layout
@@ -10,7 +10,7 @@ connection to PostgreSQL. There is no ORM and no background worker.
 |---|---|
 | `main.py` | App factory. Middleware order, router mounting, OpenAPI security schemes, error handlers. |
 | `dependencies.py` | Everything shared: authentication, connection pool, response cache, SQL loader, Pydantic models, app-name canonicalization, WebPubSub broadcast. |
-| `routers/` | Endpoint logic, one module per area: `health`, `devices`, `fleet`, `events`, `statistics`, `admin`, `settings`, `api_keys`. |
+| `routers/` | Endpoint logic, one module per area: `health`, `devices`, `fleet`, `events`, `statistics`, `admin`, `settings`, `api_keys`, `auth_config`, `inventory_state`. |
 | `sql/` | Parameterized SQL held in `.sql` files, loaded by name at startup. |
 | `alembic/versions/` | Schema migrations for the tables this service owns. |
 | `oidc_auth.py` | Provider-agnostic OIDC bearer validation. |
@@ -18,7 +18,9 @@ connection to PostgreSQL. There is no ORM and no background worker.
 | `etag.py` | Weak ETags and 304 handling on `/api/v1/` GETs. |
 | `pagination.py` | `Link` / `X-Total-Count` / `X-Limit` / `X-Offset` headers. |
 | `metrics.py` | Prometheus registry, middleware, and exposition. |
-| `log_tails.py` | Strips and reselects log tails inside the management module. |
+| `log_tails.py` | Strips and reselects log tails inside the management module, and classifies log lines by level for the fleet sweep. |
+| `install_status.py` | The one classifier for managed-software items on both platforms: stamps each item's state at ingest, suppresses transient network failures, and computes the dashboard counters. |
+| `scripts/export_openapi.py` | Writes the OpenAPI document to `docs/api/openapi.json`. |
 | `migrations.py` | Runs Alembic programmatically from the app lifespan. |
 
 ## Request path
@@ -32,7 +34,7 @@ of the order it was added:
 4. **Rate limit** — see [[Security]]. Returns 429 before the handler runs.
 5. **GZip** — compresses responses over 1024 bytes.
 6. **ETag** — buffers successful `/api/v1/` GET bodies, hashes them into a weak ETag, and returns an empty 304 when `If-None-Match` matches.
-7. **Route handler** — with `verify_authentication` as a dependency on every route except `/health`, `/health/live`, and `/health/ready`.
+7. **Route handler** — with `verify_authentication` as a dependency on every route except `/health`, `/health/live`, `/health/ready`, and `/auth/config`.
 
 ETag sits inside GZip so the tag is computed over the uncompressed body and a
 304 skips compression entirely. Rate limiting sits outside so a 429 still
@@ -40,7 +42,7 @@ carries a request id.
 
 ## Routers
 
-All eight routers mount under the `/api/v1` prefix. The unversioned `/` root
+All ten routers mount under the `/api/v1` prefix. The unversioned `/` root
 endpoint lives directly on the app and returns a service banner.
 
 | Router | Area |
@@ -49,10 +51,12 @@ endpoint lives directly on the app and returns a service banner.
 | `devices` | Per-device reads |
 | `fleet` | Fleet-wide bulk and analytics reads |
 | `events` | Event list, ingest-failure view, event payload, and the ingest POST |
-| `statistics` | Consolidated dashboard and install statistics |
-| `admin` | Archive, delete, usage-history maintenance, diagnostics |
+| `statistics` | Consolidated dashboard: devices, install statistics, recent events |
+| `admin` | Archive, delete, usage-history maintenance, install reclassification, orphan cleanup, diagnostics |
 | `settings` | Org settings document and inventory key discovery |
 | `api_keys` | Mint, list, and revoke per-client API keys |
+| `auth_config` | Public description of the accepted credentials and OIDC details |
+| `inventory_state` | Asset-inventory state per device: bulk write and read |
 
 ## Data access
 
@@ -83,7 +87,13 @@ against the `sql/` directory — and preloaded into memory at import.
 `(namespace, key)` with a per-namespace TTL: 15s for events, 30s for most
 device and fleet reads, 60–120s for the application analytics endpoints.
 
-Admin and settings writes call `invalidate_caches()`, which clears everything.
+The cache is bounded two ways, because most namespaces key on the whole
+query string and so have an open-ended key space: expired entries are swept on
+every write, and a hard cap (`RESPONSE_CACHE_MAX_ENTRIES`, default 256) evicts
+the oldest entry first.
+
+Admin, settings, and inventory-state writes call `invalidate_caches()`, which
+clears everything.
 The ingest path deliberately does **not** invalidate: devices report
 constantly, and wiping on every check-in meant the 30-second aggregates never
 survived long enough to serve a second request. Ingested data becomes visible
