@@ -67,7 +67,7 @@ deploying the new image.
 
 Two consequences worth knowing:
 
-- Migration failure is **logged, not fatal**. The app still starts and can still serve reads. The readiness probe, not the migration, is the source of truth for whether the database is usable — so watch for `[STARTUP] Migrations failed:` in the logs rather than assuming a healthy container means a migrated schema.
+- Migration failure is **logged, not fatal**. The app still starts and can still serve reads. The readiness probe, not the migration, is the source of truth for whether the database is usable. `/api/v1/health` reports `degraded` with `migrations: failed` (still HTTP 200), so check it or watch for `[STARTUP] Migrations failed:` in the logs rather than assuming a healthy container means a migrated schema.
 - Every replica runs it, and nothing coordinates replicas. The statements use `IF NOT EXISTS` / `IF EXISTS` so a repeat is a no-op, but a rolling deploy of N replicas means N attempts.
 
 Migration `0009` swaps the partial unique index on `events(device_id,
@@ -85,7 +85,7 @@ transaction even on a large database.
 |---|---|---|
 | `/api/v1/health/live` | Liveness | Always 200 while the process serves. Checks nothing, so a transient database outage does not get healthy replicas killed. |
 | `/api/v1/health/ready` | Readiness | 200 when a `SELECT 1` succeeds, 503 otherwise. Point the load balancer here. |
-| `/api/v1/health` | Public status | Reports database connectivity and version, 500 when unreachable. |
+| `/api/v1/health` | Public status | Reports database connectivity, migration state and version; `degraded` with `migrations: failed` after a failed upgrade, 500 when unreachable. |
 
 All three are anonymous by design — they have to work before secrets are
 mounted.

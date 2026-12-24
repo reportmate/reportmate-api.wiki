@@ -79,7 +79,7 @@ before you change things:
 ## Adding an endpoint
 
 1. Put the handler in the router for its area under `routers/`. Add `dependencies=[Depends(verify_authentication)]` — `test_route_auth.py` fails without it.
-2. Pick the path deliberately. The required scope is derived from the method and whether the path contains `/admin`, not declared per route.
+2. Pick the path deliberately. The required scope is derived from the method and path (mainly whether it contains `/admin`), not declared per route. See [[Security]].
 3. Non-trivial SQL goes in a file under `sql/` and is loaded with `load_sql("area/name")`. Add it to the `preload_sql_queries()` list in `dependencies.py`.
 4. If the response is cacheable, add a namespace to `_CACHE_TTL` and wrap the handler in `cache_get` / `cache_set`.
 5. If it is a list endpoint, take `limit` and `offset` and call `add_pagination_headers`.

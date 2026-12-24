@@ -1,8 +1,9 @@
 # Architecture
 
 How the application is put together: one FastAPI process, a stack of
-middleware, ten routers, an in-process response cache, and a pooled
-connection to PostgreSQL. There is no ORM and no background worker.
+middleware, 19 routers, an in-process response cache, and a pooled
+connection to PostgreSQL. There is no ORM and no separate worker process; the
+only background work is the insights refresher and the retention purge.
 
 ## Repository layout
 
@@ -10,7 +11,7 @@ connection to PostgreSQL. There is no ORM and no background worker.
 |---|---|
 | `main.py` | App factory. Middleware order, router mounting, OpenAPI security schemes, error handlers. |
 | `dependencies.py` | Everything shared: authentication, connection pool, response cache, SQL loader, Pydantic models, app-name canonicalization, WebPubSub broadcast. |
-| `routers/` | Endpoint logic, one module per area: `health`, `devices`, `fleet`, `events`, `statistics`, `admin`, `settings`, `api_keys`, `auth_config`, `inventory_state`. |
+| `routers/` | Endpoint logic, one module per area: see [Routers](#routers). |
 | `sql/` | Parameterized SQL held in `.sql` files, loaded by name at startup. |
 | `alembic/versions/` | Schema migrations for the tables this service owns. |
 | `oidc_auth.py` | Provider-agnostic OIDC bearer validation. |
@@ -33,7 +34,7 @@ request passes through them in this order:
 3. **Rate limit** — see [[Security]]. Returns 429 before the handler runs.
 4. **GZip** — compresses responses over 1024 bytes.
 5. **ETag** — buffers successful `/api/v1/` GET bodies, hashes them into a weak ETag, and returns an empty 304 when `If-None-Match` matches.
-6. **CORS** — origins come from `CORS_ORIGINS`; the list is empty by default, so cross-origin browser calls are refused until you configure it. Allowed methods are `GET`, `POST`, `PATCH`, `DELETE` and `OPTIONS`.
+6. **CORS** — origins come from `CORS_ORIGINS`; the list is empty by default, so cross-origin browser calls are refused until you configure it. Allowed methods are `GET`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`.
 7. **Route handler** — with `verify_authentication` as a dependency on every route except `/`, `/health`, `/health/live`, `/health/ready`, and `/auth/config`.
 
 ETag sits inside GZip so the tag is computed over the uncompressed body and a
@@ -42,7 +43,7 @@ carries a request id.
 
 ## Routers
 
-All ten routers mount under the `/api/v1` prefix. The unversioned `/` root
+All 19 routers mount under the `/api/v1` prefix. The unversioned `/` root
 endpoint lives directly on the app and returns a service banner.
 
 | Router | Area |
@@ -57,6 +58,15 @@ endpoint lives directly on the app and returns a service banner.
 | `api_keys` | Mint, list, and revoke per-client API keys |
 | `auth_config` | Public description of the accepted credentials and OIDC details |
 | `inventory_state` | Asset-inventory state per device: bulk write and read |
+| `insights` | Dashboard insight cards and the fleet Management Tools Logs report |
+| `management_profiles` | Configuration profiles and managed preferences report |
+| `identity_posture` | Sign-in and recovery posture |
+| `security_vulnerabilities` | CVE and threat detection reports |
+| `system_services` | Service coverage |
+| `system_updates` | OS update coverage |
+| `system_background` | Scheduled tasks, launchd jobs, Open at Login items |
+| `system_extensions` | macOS system and kernel extensions, helper tools |
+| `system_binaries` | Reported system binaries |
 
 ## Data access
 
@@ -105,11 +115,14 @@ synchronous compute in a threadpool so it cannot stall the event loop.
 
 ## Startup and shutdown
 
-The lifespan handler runs three things in order:
+The lifespan handler runs these in order:
 
 1. `assert_auth_enabled_for_prod()` — refuses to boot if `DISABLE_AUTH` is set in a production-like configuration.
-2. `run_migrations()` — Alembic `upgrade head`. A migration failure is logged but is **not** fatal; the readiness probe stays the source of truth for whether the database is usable.
-3. On shutdown, the connection pool is drained.
+2. `run_migrations()` — Alembic `upgrade head`. A migration failure is logged but is **not** fatal; `/api/v1/health` reports `degraded` with `migrations: failed`, and the readiness probe stays the source of truth for whether the database is usable.
+3. The insights refresher starts. It is an asyncio task that, after a 15-second delay, recomputes the default dashboard cards about every four minutes.
+4. On shutdown, the refresher is stopped and the connection pool is drained.
+
+Separately, about 1% of ingests start a thread that purges old events and idempotency keys (see [[Ingest-Pipeline]]).
 
 ## Real-time events
 

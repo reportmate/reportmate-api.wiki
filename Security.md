@@ -14,12 +14,15 @@ resolves a principal wins.
 | Easy Auth principal | `X-MS-CLIENT-PRINCIPAL-ID` | All. Ignored unless `TRUST_EASYAUTH_PRINCIPAL_HEADER` is on. |
 | API key | `X-API-Key` | Only what the key was granted. |
 | OIDC bearer token | `Authorization: Bearer <jwt>` | Mapped from the IdP's roles. |
-| Shared passphrase | `X-Client-Passphrase` or `X-API-PASSPHRASE` | All. What the agents send. |
+| Shared passphrase | `X-Client-Passphrase` or `X-API-PASSPHRASE` | `read`, `ingest`, `usage_aggregate`, `inventory_export`, `passphrase_jobs`. What the agents send. |
 
-Legacy credentials — the passphrase, the internal secret, a trusted Easy Auth
-principal — carry every scope for backward compatibility. Only API keys and
-OIDC tokens are scope-limited. The intended direction is to move callers onto
-scoped keys and then retire the shared passphrase.
+The internal secret and a trusted Easy Auth principal carry every scope. The
+passphrase has no `admin` scope. Its `passphrase_jobs` scope covers only the
+requests scheduled jobs make: `GET /api/v1/admin/usage-history/export` and
+`/integrity`, `PUT /api/v1/inventory-state`, and
+`PATCH /api/v1/device/{serial}/archive` and `/unarchive`. No API key can be
+made with it. The intended direction is to move callers onto scoped keys and
+then retire the shared passphrase.
 
 Comparison of the passphrase and internal secret uses `hmac.compare_digest`.
 The passphrase loop compares every configured candidate without an early
@@ -45,7 +48,7 @@ without the opt-in is logged.
 
 ## Scopes
 
-Three least-privilege buckets, enforced by one gate after the principal is
+Five least-privilege scopes, enforced by one gate after the principal is
 resolved:
 
 | Scope | Grants |
@@ -53,13 +56,15 @@ resolved:
 | `read` | GET, HEAD, OPTIONS |
 | `ingest` | POST |
 | `admin` | PUT, PATCH, DELETE, and anything whose path contains `/admin` |
+| `usage_aggregate` | `GET /api/v1/applications/usage/aggregate`, which `read` does not cover |
+| `inventory_export` | The fleet-wide lists a data export reads: `/hardware`, `/system`, `/network`, `/security`, `/management`, `/inventory`, `/peripherals`, `/identity`, `/installs/full`, `/applications` and `/events`. `read` covers these too. |
 
 The scope is derived from the request, not declared per route. Three
 consequences:
 
 - `POST /api/v1/admin/usage-history/reset-baseline` needs `admin`, not `ingest`, because of the path.
 - `GET /api/v1/debug/database` does **not** contain `/admin`, so a `read` credential reaches it. Bear that in mind when issuing read keys.
-- `PUT /api/v1/inventory-state` needs `admin` by method, so the asset inventory integration that writes it needs an admin-scoped key or token.
+- `PUT /api/v1/inventory-state` needs `admin`, or the fleet passphrase. An asset inventory integration that uses its own credential needs an admin-scoped key or token.
 
 Anonymous routes are an explicit allowlist, enforced by a test: the three
 health probes and `GET /api/v1/auth/config`. The last describes how to
@@ -67,8 +72,8 @@ authenticate — the accepted headers and, when OIDC is on, the issuer and
 audience — and carries nothing that is not already in a token's claims or a
 401 body.
 
-A scope rejection is recorded as an ingest failure with reason
-`insufficient_scope`, so a misconfigured integration is visible rather than
+A scope rejection on an ingest POST is recorded as an ingest failure with
+reason `insufficient_scope`, so a misconfigured agent is visible rather than
 silent.
 
 ## API keys
@@ -83,8 +88,8 @@ Create and revoke both append to `api_key_audit` with the acting principal.
 `last_used` is stamped best-effort on each successful authentication; a
 failure there is logged and never breaks authentication.
 
-The first keys are minted with the shared passphrase, which avoids a bootstrap
-problem.
+The first key is minted with the internal secret (`API_INTERNAL_SECRET`, sent
+as `X-Internal-Secret`). The shared passphrase cannot manage keys.
 
 ## OIDC bearer tokens
 
@@ -171,7 +176,7 @@ resolves the path against the `sql/` directory before reading.
 
 Called out because they shape how you should deploy this:
 
-- **The shared passphrase is a full-access credential** held by every device in the fleet. Anything holding it can read the whole inventory and reach every admin mutation. Treat scoped API keys as the target state.
+- **The shared passphrase is a broad credential** held by every device in the fleet. Anything holding it can read the whole inventory, send check-ins, overwrite inventory states, archive and unarchive devices, and export usage history. Treat scoped API keys as the target state.
 - **There is no per-user identity in this tier.** Role enforcement for settings writes happens upstream in the dashboard's proxy layer; the API only checks that the caller is the internal service. OIDC narrows this by carrying an IdP principal, but the scope model is still coarse.
 - **`/api/v1/metrics` requires only `read`**, and so does `/api/v1/debug/database`.
 - **`DISABLE_AUTH` exists.** The startup guard makes it unusable in a production-like configuration, but it is still a switch that turns off all authentication.

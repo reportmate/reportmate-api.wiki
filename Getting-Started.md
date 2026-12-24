@@ -27,7 +27,7 @@ docker run -d --name reportmate-db -p 5432:5432 -e POSTGRES_USER=reportmate -e P
 because managed cloud databases demand it.
 
 ```
-docker run --rm -p 8000:8000 -e DATABASE_URL=postgresql://reportmate:password@host.docker.internal:5432/reportmate -e DB_SSL=false -e REPORTMATE_PASSPHRASE=changeme ghcr.io/reportmate/reportmate-api:latest
+docker run --rm -p 8000:8000 -e DATABASE_URL=postgresql://reportmate:password@host.docker.internal:5432/reportmate -e DB_SSL=false -e REPORTMATE_PASSPHRASE=changeme -e API_INTERNAL_SECRET=changeme-internal ghcr.io/reportmate/reportmate-api:latest
 ```
 
 On startup the container runs Alembic migrations to head, then serves on port
@@ -49,6 +49,7 @@ A healthy response:
   "status": "healthy",
   "timestamp": "2026-01-15T09:12:44.108231+00:00",
   "database": "connected",
+  "migrations": "current",
   "version": "1.0.0",
   "deviceIdStandard": "serialNumber"
 }
@@ -69,12 +70,12 @@ checks in.
 
 ## 5. Mint a scoped API key
 
-The shared passphrase carries every scope. Per-client keys are scope-limited
-and audited; use the passphrase once to create the first one.
+Per-client keys are scope-limited and audited. The shared passphrase cannot
+manage keys. Make the first key with the internal secret.
 
 ```
 curl -X POST http://localhost:8000/api/v1/admin/api-keys \
-  -H "X-Client-Passphrase: changeme" \
+  -H "X-Internal-Secret: changeme-internal" \
   -H "Content-Type: application/json" \
   -d '{"client_id":"dashboard","scopes":["read"]}'
 ```

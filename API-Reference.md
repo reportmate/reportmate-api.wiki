@@ -16,13 +16,17 @@ The required scope is derived from the request, not declared per route:
 | Request | Scope required |
 |---|---|
 | Any path containing `/admin` | `admin` |
+| `GET` / `HEAD` on `/api/v1/applications/usage/aggregate` | `usage_aggregate` |
 | `GET` / `HEAD` / `OPTIONS` | `read` |
 | `POST` | `ingest` |
 | `PUT` / `PATCH` / `DELETE` | `admin` |
 
-Legacy credentials (passphrase, internal secret, trusted Easy Auth principal)
-carry all three scopes. API keys and OIDC tokens carry only what they were
-granted. `GET /api/v1/auth/config` tells a client which of these a deployment
+The internal secret and trusted Easy Auth principal carry every scope. The
+passphrase has no `admin` scope: it reads, sends, and makes a few scheduled-job
+requests (usage-history export and integrity, `PUT /api/v1/inventory-state`,
+device archive and unarchive). API keys and OIDC tokens carry only what they
+were granted. The `inventory_export` scope reads the fleet-wide module lists and
+the event list and nothing else. `GET /api/v1/auth/config` tells a client which of these a deployment
 accepts, without a credential. See [[Security]].
 
 ## Route index
@@ -32,7 +36,7 @@ accepts, without a credential. See [[Security]].
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/` | none | Service banner: name, version, endpoint hints |
-| GET | `/api/v1/health` | none | Status plus a database round-trip |
+| GET | `/api/v1/health` | none | Status, database round-trip, and migration state (`degraded` when the upgrade failed) |
 | GET | `/api/v1/health/live` | none | Liveness; checks nothing |
 | GET | `/api/v1/health/ready` | none | Readiness; 503 when the database is unreachable |
 | GET | `/api/v1/auth/config` | none | Accepted credentials and the OIDC issuer and audience |
@@ -43,7 +47,7 @@ accepts, without a credential. See [[Security]].
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | `/api/v1/devices` | `read` | Device list with lightweight inventory/OS/network summaries |
+| GET | `/api/v1/devices` | `read` | Device list with lightweight inventory and OS summaries |
 | GET | `/api/v1/device/{serial_number}` | `read` | One device with every module attached |
 | GET | `/api/v1/device/{serial_number}/info` | `read` | Fast subset: inventory, system, hardware, management, security, network |
 | GET | `/api/v1/device/{serial_number}/modules/{module_name}` | `read` | One module's raw JSONB |
@@ -51,8 +55,8 @@ accepts, without a credential. See [[Security]].
 | GET | `/api/v1/device/{serial_number}/installs/log` | `read` | The installs module's full run log |
 | GET | `/api/v1/device/{serial_number}/logs/{tool}` | `read` | One management-tool log root, tails included |
 | GET | `/api/v1/device/{serial_number}/applications/usage/history` | `read` | Per-device daily usage time series |
-| PATCH | `/api/v1/device/{serial_number}/archive` | `admin` | Soft delete |
-| PATCH | `/api/v1/device/{serial_number}/unarchive` | `admin` | Restore |
+| PATCH | `/api/v1/device/{serial_number}/archive` | `admin` or passphrase | Soft delete |
+| PATCH | `/api/v1/device/{serial_number}/unarchive` | `admin` or passphrase | Restore |
 | DELETE | `/api/v1/device/{serial_number}` | `admin` | Permanent delete; requires `?confirm=true` |
 
 ### Fleet
@@ -69,7 +73,17 @@ accepts, without a credential. See [[Security]].
 | GET | `/api/v1/inventory` | `read` | Inventory module per device |
 | GET | `/api/v1/peripherals` | `read` | Peripherals module per device |
 | GET | `/api/v1/identity` | `read` | Identity module per device |
-| GET | `/api/v1/profiles` | `read` | Configuration profiles per device |
+| GET | `/api/v1/management/profiles` | `read` | Selected configuration profiles or managed preferences per device |
+| GET | `/api/v1/management/profiles/filters` | `read` | Profile identifiers, preference domains and scope values |
+| GET | `/api/v1/management/logs/fleet` | `read` | Fleet Management Tools Logs report |
+| GET | `/api/v1/identity/posture` | `read` | Sign-in and recovery posture per device |
+| GET | `/api/v1/security/vulnerabilities` (+ `/filters`) | `read` | Collected CVE entries |
+| GET | `/api/v1/security/detections` (+ `/filters`) | `read` | Collected threat detections |
+| GET | `/api/v1/system/services` (+ `/filters`) | `read` | Service coverage |
+| GET | `/api/v1/system/updates` (+ `/filters`) | `read` | Pending and installed OS updates |
+| GET | `/api/v1/system/background` (+ `/filters`) | `read` | Scheduled tasks, launchd jobs, Open at Login items |
+| GET | `/api/v1/system/extensions` (+ `/filters`) | `read` | macOS system and kernel extensions, helper tools |
+| GET | `/api/v1/system/binaries` (+ `/filters`) | `read` | Reported system binaries |
 | GET | `/api/v1/installs` | `read` | Flattened managed-install records |
 | GET | `/api/v1/installs/full` | `read` | Nested per-device install records |
 | GET | `/api/v1/installs/filters` | `read` | Filter vocabulary plus stale-agent detection |
@@ -78,6 +92,7 @@ accepts, without a credential. See [[Security]].
 | GET | `/api/v1/applications/distribution` | `read` | Version distribution for named applications |
 | GET | `/api/v1/applications/usage` | `read` | Fleet utilization rollup |
 | GET | `/api/v1/applications/usage/by-device` | `read` | Utilization for one application, per device |
+| GET | `/api/v1/applications/usage/aggregate` | `usage_aggregate` | One day's usage by room, area and platform, without identities |
 | GET | `/api/v1/applications/collection-health` | `read` | How fresh each device's application data is |
 
 ### Events
@@ -94,13 +109,17 @@ accepts, without a credential. See [[Security]].
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/api/v1/dashboard` | `read` | Devices, install stats, and recent events in one call |
+| GET | `/api/v1/dashboard/insights` | `read` | Every dashboard insight card |
+| GET | `/api/v1/dashboard/insights/{card}` | `read` | One insight card |
+| GET | `/api/v1/dashboard/insights/appUsage` | `read` | Most-used apps |
+| GET | `/api/v1/dashboard/insights/managementToolLogs/devices` | `read` | Devices behind one tool's error or warning lines |
 
 ### Inventory state
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/api/v1/inventory-state` | `read` | Every device's asset-inventory state, keyed by serial |
-| PUT | `/api/v1/inventory-state` | `admin` | Bulk write of inventory states from an asset inventory system |
+| PUT | `/api/v1/inventory-state` | `admin` or passphrase | Bulk write of inventory states from an asset inventory system |
 
 ### Settings
 
@@ -112,8 +131,8 @@ accepts, without a credential. See [[Security]].
 
 `PUT /api/v1/settings` and the discovery route additionally require the
 authenticated method to be `internal_secret` (or `auth_disabled` in
-development). A fleet passphrase or managed identity is refused with 403 even
-though it holds the `admin` scope.
+development). A fleet passphrase or managed identity is refused with 403; the
+managed identity is refused even though it holds the `admin` scope.
 
 ### Admin
 
@@ -123,12 +142,13 @@ though it holds the `admin` scope.
 | GET | `/api/v1/admin/api-keys` | `admin` | List key metadata |
 | DELETE | `/api/v1/admin/api-keys/{key_id}` | `admin` | Revoke a key (soft delete) |
 | GET | `/api/v1/admin/usage-history/date-anomalies` | `admin` | Usage rows with impossible dates |
-| GET | `/api/v1/admin/usage-history/integrity` | `admin` | Invariant checks over recent usage rows |
-| GET | `/api/v1/admin/usage-history/export` | `admin` | Stream a date range as CSV |
+| GET | `/api/v1/admin/usage-history/integrity` | `admin` or passphrase | Invariant checks over recent usage rows |
+| GET | `/api/v1/admin/usage-history/export` | `admin` or passphrase | Stream a date range as CSV |
 | POST | `/api/v1/admin/usage-history/reset-baseline` | `admin` | Archive and delete usage rows before a cutoff |
 | DELETE | `/api/v1/admin/usage-history/cleanup` | `admin` | Delete usage rows past a retention window |
 | DELETE | `/api/v1/admin/installs/clear-errors` | `admin` | Clear stale install error/warning state |
 | POST | `/api/v1/admin/installs/reclassify` | `admin` | Re-run the install-item classifier over stored rows |
+| POST | `/api/v1/admin/security/certificates/reclassify` | `admin` | Re-run the certificate classifier over stored rows |
 | GET | `/api/v1/admin/orphans` | `admin` | Module rows whose device row does not exist |
 | DELETE | `/api/v1/admin/orphans` | `admin` | Delete the module and event rows of named orphaned device ids |
 | GET | `/api/v1/debug/database` | `read` | Duplicate, orphan, and table-size diagnostics |
@@ -139,7 +159,7 @@ privileged endpoint when you decide which keys to issue.
 
 ## Conventions
 
-**Pagination.** List endpoints that accept `limit` and `offset` emit
+**Pagination.** `/devices`, `/hardware` and `/system` emit
 `X-Total-Count`, `X-Offset`, and — when a limit was requested — `X-Limit` and
 an RFC 5988 `Link` header with `next` and `prev` relations. When no limit is
 given the endpoint returns the full set and only the totals are emitted.
@@ -209,8 +229,6 @@ masked: the body carries a generic label and a `reference` that matches the
       "createdAt": "2025-09-02T17:41:19+00:00",
       "registrationDate": "2025-09-02T17:41:19+00:00",
       "status": "online",
-      "archived": false,
-      "archivedAt": null,
       "platform": "Windows",
       "osName": "Windows 11 Enterprise",
       "osVersion": "10.0.26100",
@@ -228,13 +246,11 @@ masked: the body carries a generic label and a `reference` that matches the
         "usage": "Lab",
         "catalog": "Production",
         "location": "Building A",
-        "department": "Design",
-        "fleet": "Workstations"
+        "department": "Design"
       },
       "modules": {
         "inventory": { "deviceName": "design-lab-01", "assetTag": "ACME-11482" },
-        "system": { "operatingSystem": { "name": "Windows 11 Enterprise", "version": "10.0.26100" } },
-        "network": { "hostname": "design-lab-01" }
+        "system": { "operatingSystem": { "name": "Windows 11 Enterprise", "version": "10.0.26100" } }
       }
     }
   ],
@@ -422,7 +438,7 @@ ignore the fields.
 
 `/api/v1/system`, `/api/v1/network`, `/api/v1/security`, `/api/v1/management`,
 `/api/v1/inventory`, `/api/v1/peripherals`, `/api/v1/identity`,
-`/api/v1/profiles`, `/api/v1/installs`, and `/api/v1/installs/full` take the
+`/api/v1/installs`, and `/api/v1/installs/full` take the
 same three parameters and likewise return a bare array. Their objects carry
 the module's own fields plus the same inventory context, and `inventoryState`
 where one is recorded.
@@ -757,19 +773,54 @@ dark list.
 }
 ```
 
+### GET /api/v1/applications/usage/aggregate
+
+`day` (`YYYY-MM-DD`) is required and must be a completed day within the last 548
+days, otherwise 422. Returns `version`, `day`, `locationBasis`
+(`current_inventory`) and `rows`: coverage rows (`eligible_devices`,
+`reporting_devices`) and per-application rows (`active_seconds`, `launches`,
+`active_devices`), each by `room`, `area` and `platform`. A day too large to
+return is a 503. It needs the `usage_aggregate` scope, so a key with only `read`
+gets 403.
+
+### Dashboard insights
+
+`GET /api/v1/dashboard/insights` returns every card for `platform` (`all`,
+`macOS`, `Windows`), with `includeArchived`. `/dashboard/insights/{card}`
+returns one. `appUsage` also takes `usages`, `catalogs` and `days` (1–365,
+default 30). `managementToolLogs/devices` requires `tool` and takes `level`
+(`error` or `warning`), `hours` (1–168) and `platform`.
+`/api/v1/management/logs/fleet` takes `hours` (24 or 168), `tool`, `level`,
+`message` and `platform`. Results are cached; see [[Configuration]].
+
+### Fleet reports
+
+`/management/profiles`, `/identity/posture`, `/security/vulnerabilities`,
+`/security/detections` and the `/system/...` reports take scope filters
+(`platform`, `usages`, `catalogs`, `areas`, `fleets`, `locations`, `rooms`,
+`inventoryStates`, `includeArchived`), and the report routes page with `limit`
+and `offset`. `/management/profiles` takes `kind` (`profile` or `preference`)
+and `identifiers`, a JSON array; with no identifiers it returns no rows. The
+`/openapi.json` document lists each report's own parameters.
+
 ### GET /api/v1/security/certificates
 
 | Parameter | Type | Default | Notes |
 |---|---|---|---|
-| `search` | string | `""` | Matches commonName, issuer, subject, or serial |
+| `search` | string | `""` | Matches commonName, display name, issuer, subject, or serial |
 | `status` | string | `all` | `all`, `valid`, `expired`, `expiring` |
 | `limit` | int | `1000` | 1–10000 |
 | `includeArchived` | bool | `false` | |
+| `class` | string | `actionable` | `actionable`, `system-managed`, `trust-store`, `hidden`, `all`; anything else is a 400 |
+
+The default leaves out certificates the OS or an agent rotates and OS
+trust-store roots; `hidden` returns everything that is not actionable.
 
 Returns a bare array of certificate records with `commonName`, `issuer`,
 `subject`, `status`, `notBefore`, `notAfter`, `daysUntilExpiry`, `isExpired`,
 `isExpiringSoon`, `storeName`, `storeLocation`, `keyAlgorithm`,
-`certSerialNumber`, and `isSelfSigned`, each carrying its device's
+`certSerialNumber`, `isSelfSigned`, `class`, `displayName`, `issuerName`,
+`path`, and `thumbprint`, each carrying its device's
 `serialNumber`, `deviceName`, and `platform`.
 
 ### GET /api/v1/management/logs/{tool}
@@ -899,8 +950,9 @@ An `Idempotency-Key` replay:
 
 `metadata.deviceId` and `metadata.serialNumber` are required and non-empty;
 `platform` must be one of `Windows`, `macOS`, `Linux`, `Unknown`;
-`collectionType` must be `Full` or `Single`. Both camelCase and snake_case
-spellings of the metadata keys are accepted. Modules may sit at the top level
+`collectionType` must be `Full` or `Single`. `deviceId` and `serialNumber` must
+be camelCase. `collected_at`, `client_version`, `collection_type` and
+`enabled_modules` are also accepted. Modules may sit at the top level
 or nested under a `modules` key.
 
 ### GET /api/v1/events
@@ -1088,7 +1140,8 @@ counts.
 ### PUT /api/v1/inventory-state
 
 Written by an asset inventory system, which knows what ReportMate cannot: that
-a silent device is on a shelf rather than lost. Needs the `admin` scope.
+a silent device is on a shelf rather than lost. Needs the `admin` scope, or the
+fleet passphrase.
 
 ```json
 {
@@ -1119,10 +1172,13 @@ every cache.
 
 ### GET /api/v1/settings
 
-Returns the org-scoped settings document. Before first write:
+Returns the org-scoped settings document, plus `installs`, which says whether
+to show the Installs section: `setting` is `general.showInstalls` (`auto`, `on`
+or `off`), `hasData` is whether any computer has reported Munki or Cimian
+(`null` when that cannot be told), and `show` is the result. Before first write:
 
 ```json
-{ "exists": false, "value": null, "schemaVersion": 1 }
+{ "exists": false, "value": null, "schemaVersion": 1, "installs": { "setting": "auto", "hasData": false, "show": false } }
 ```
 
 After:
@@ -1138,7 +1194,8 @@ After:
   },
   "schemaVersion": 1,
   "updatedAt": "2026-01-12T14:03:11+00:00",
-  "updatedBy": "admin@example.com"
+  "updatedBy": "admin@example.com",
+  "installs": { "setting": "auto", "hasData": true, "show": true }
 }
 ```
 
@@ -1146,11 +1203,12 @@ After:
 
 Replaces the document. The body must be a JSON object; unknown keys are
 preserved so the schema can evolve. Rule severities are checked against `ok`,
-`warning`, `danger`, `neutral`, `unknown` — anything else is a 422. An
+`warning`, `danger`, `neutral`, `unknown` — anything else is a 422, as is a
+`general.showInstalls` other than `auto`, `on` or `off`. An
 optional `X-Updated-By` header records who made the change; it is stripped of
 CR/LF and truncated to 255 characters before storage.
 
-The response is the same shape as the GET. Writing invalidates every cache.
+The response is the same shape as the GET, without `installs`. Writing invalidates every cache.
 
 ### POST /api/v1/admin/api-keys
 
@@ -1158,8 +1216,8 @@ The response is the same shape as the GET. Writing invalidates every cache.
 { "client_id": "dashboard", "scopes": ["read"] }
 ```
 
-`scopes` must be a non-empty subset of `read`, `ingest`, `admin`; anything
-else is a 400.
+`scopes` must be a non-empty subset of `read`, `ingest`, `admin`,
+`usage_aggregate`, `inventory_export`; anything else is a 400.
 
 ```json
 {
@@ -1179,10 +1237,10 @@ no such key exists.
 
 ### DELETE /api/v1/device/{serial_number}
 
-Requires `?confirm=true`; without it the call is a 400. Nothing cascades: no
-module table declares a foreign key to `devices`, so the endpoint deletes the
-device's rows from every module table, `events`, and `usage_history`
-explicitly before removing the device row. `deletedData.modules` is the
+Requires `?confirm=true`; without it the call is a 400. The endpoint deletes
+the device's rows from every module table, `events`, and `usage_history`
+explicitly before removing the device row; some deployment schemas also declare
+cascading foreign keys. `deletedData.modules` is the
 per-table row count surveyed before the delete; `totalModuleRecords` is the
 number of module rows actually removed.
 
@@ -1326,6 +1384,17 @@ the read caches when it finishes.
 `sample` holds at most 50 rows whose counters moved, and `countersMoved` is
 the length of `sample`, so it also stops at 50. `changed` is the full count of
 rewritten rows.
+
+### POST /api/v1/admin/security/certificates/reclassify
+
+| Parameter | Type | Default | Notes |
+|---|---|---|---|
+| `batch` | int | `100` | 1–500. Rows read per batch. |
+| `limit` | int | none | Stop after this many rows. |
+
+Applies the current certificate classifier to stored security rows, rewriting
+only those whose stamps differ. Returns `success`, `scanned`, `changed`, and
+`certificates`, a count per class.
 
 ### GET /api/v1/admin/orphans
 

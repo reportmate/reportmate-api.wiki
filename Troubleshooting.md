@@ -23,8 +23,9 @@ deployment counts as production-like when `APP_ENV` names prod or staging
 
 Startup logs this and continues. The app will serve reads against whatever
 schema exists, so a healthy container does not mean a migrated schema — check
-for this line after every deploy. `/api/v1/health/ready` reports whether the
-database is reachable, not whether it is at head.
+for this line after every deploy. `/api/v1/health` reports `degraded` with
+`migrations: failed`. `/api/v1/health/ready` reports only whether the database
+is reachable.
 
 ## Everything returns 401
 
@@ -54,7 +55,9 @@ not a bad credential.
 
 The scope is derived from the request, not the route: any path containing
 `/admin` needs `admin`, `POST` needs `ingest`, `PUT`/`PATCH`/`DELETE` need
-`admin`, everything else needs `read`. Mint a key with the scope you need —
+`admin`, `GET /api/v1/applications/usage/aggregate` needs `usage_aggregate`,
+and everything else needs `read`. The fleet passphrase has no `admin` scope
+beyond a few scheduled-job requests (see [[Security]]). Mint a key with the scope you need —
 key scopes cannot be edited, only replaced.
 
 On the settings endpoints you may instead see:
@@ -64,9 +67,9 @@ On the settings endpoints you may instead see:
 ```
 
 `PUT /api/v1/settings` and `GET /api/v1/settings/inventory/discover` require
-the authentication *method* to be `internal_secret`. A fleet passphrase holds
-the `admin` scope and is still refused here on purpose — the fleet credential
-must not be able to rewrite org settings or enumerate inventory values.
+the authentication *method* to be `internal_secret`. A fleet passphrase is
+refused here on purpose — the fleet credential must not be able to rewrite org
+settings or enumerate inventory values.
 
 ## Devices are being throttled
 

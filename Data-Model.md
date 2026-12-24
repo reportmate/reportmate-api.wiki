@@ -55,9 +55,8 @@ touches:
 
 `system`, `hardware`, `network`, `installs`, `security`, `applications`,
 `inventory`, `management`, `peripherals`, `identity` — the ten the ingest path
-writes. `profiles`, `displays`, and `printers` also exist and are read by
-`/api/v1/profiles` and the diagnostics endpoint, but ingest does not write
-them: displays and printers arrive inside the peripherals module, and profile data arrives inside management and security.
+writes. `profiles`, `displays`, and `printers` also exist and are read by the
+diagnostics endpoint, but ingest does not write them: displays and printers arrive inside the peripherals module, and profile data arrives inside management and security.
 
 Every module table has the same shape:
 
@@ -65,13 +64,13 @@ Every module table has the same shape:
 |---|---|---|
 | `id` | serial | |
 | `device_id` | varchar(255) | Serial number. Unique per table. |
-| `data` | jsonb | The module payload, stored verbatim. |
+| `data` | jsonb | The module payload, stored as sent apart from server-added classification fields. |
 | `collected_at` | timestamptz | The client's collection timestamp. |
 | `created_at`, `updated_at` | timestamptz | Server-side. |
 
-One row per device per module, replaced on each check-in. No module table
-declares a foreign key to `devices`, so nothing cascades: deleting a device
-clears its module rows explicitly, and a module row whose device row has gone
+One row per device per module, replaced on each check-in. The delete endpoint
+removes module rows explicitly; some deployment schemas also declare cascading
+foreign keys. In a schema without them, a module row whose device row has gone
 is an orphan that `GET /api/v1/admin/orphans` reports. Migration `0001`
 creates a `(device_id)` index on each of them, and a
 `(device_id, updated_at DESC)` index on all but `peripherals` and `identity`.
@@ -122,7 +121,7 @@ Owned by Alembic. Daily application usage per device.
 | Column | Type | Notes |
 |---|---|---|
 | `id` | bigserial | |
-| `device_id` | text | Serial number. No foreign key. |
+| `device_id` | text | Serial number. No foreign key in the table the migrations create. |
 | `date` | date | |
 | `app_name` | text | Raw name as reported. Canonicalization happens at query time. |
 | `publisher` | text | |
@@ -141,8 +140,7 @@ current-state snapshot that self-heals on the next check-in; usage rows are
 accumulated deltas and cannot be recomputed from anything the server holds.
 That is why the export, integrity, and archive endpoints exist.
 
-Like the module tables it has no foreign key, so `DELETE
-/api/v1/device/{serial}` removes a device's usage rows explicitly.
+`DELETE /api/v1/device/{serial}` removes a device's usage rows explicitly.
 
 ## usage_history_archive
 
@@ -205,7 +203,7 @@ they return no states rather than failing.
 | `id` | The public 12-hex-character key id. |
 | `client_id` | Human label. |
 | `key_hash` | SHA-256 of the secret. The secret itself is never stored. |
-| `scopes` | jsonb array of `read` / `ingest` / `admin`. |
+| `scopes` | jsonb array of `read` / `ingest` / `admin` / `usage_aggregate` / `inventory_export`. |
 | `active` | Revocation is a soft delete. |
 | `created_at`, `created_by`, `last_used` | `last_used` is stamped best-effort on each successful authentication. |
 
@@ -222,12 +220,12 @@ rules' severities spot-checked because the UI colours on them.
 
 ## idempotency_keys
 
-`(key, device_id, first_seen)`. An ingest POST carrying `Idempotency-Key`
-inserts here first; losing the conflict means the submission is a replay and
-is acknowledged without reprocessing. The key row is committed with the
-device upsert, the first commit of the request, so only a submission that
-fails before that point rolls its key back. Rows older than 7 days are
-purged.
+`(key, device_id, first_seen)`. An ingest POST carrying `Idempotency-Key` is
+looked up here first; a key already stored means a replay, acknowledged without
+reprocessing. The key is claimed by the request's final commit, so a submission
+that failed part-way is processed again on retry. Stored usage history has its
+own `usage:<key>` row, so a retry does not add it twice. Rows older than 7 days
+are purged.
 
 ## Migration history
 

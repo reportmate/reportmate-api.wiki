@@ -29,7 +29,7 @@ timeout. Neither is configurable by environment variable.
 | Variable | Default | What it does |
 |---|---|---|
 | `REPORTMATE_PASSPHRASE` | unset | Shared fleet passphrase accepted in `X-Client-Passphrase` or `X-API-PASSPHRASE`. Comma-separated: the first entry is current, later entries are deprecated-but-accepted so you can rotate without an outage. |
-| `API_INTERNAL_SECRET` | unset | Value for `X-Internal-Secret`, the dashboard-BFF-to-API hop. Also required for `PUT /api/v1/settings`. |
+| `API_INTERNAL_SECRET` | unset | Value for `X-Internal-Secret`, the dashboard-BFF-to-API hop. Also required for `PUT /api/v1/settings` and to create the first API key. |
 | `DISABLE_AUTH` | `false` | Bypasses all authentication. Development only — the app refuses to boot with it set in a production-like configuration. |
 | `TRUST_EASYAUTH_PRINCIPAL_HEADER` | `false` | Honour `X-MS-CLIENT-PRINCIPAL-ID` as proof of identity. Only safe when a platform that strips inbound `X-MS-*` headers (Azure Easy Auth) fronts the app. |
 | `APP_ENV` | unset (falls back to `ENVIRONMENT`) | Deployment marker. `development`, `dev`, `local`, `test`, `testing` allow `DISABLE_AUTH`; `production`, `prod`, `staging`, `stage` refuse it. |
@@ -93,10 +93,27 @@ current client.
 | `USAGE_MIN_CLIENT_VERSION` | `2026.08.28.0000` | Floor for macOS and any platform that is not Windows. |
 | `USAGE_MIN_CLIENT_VERSION_WINDOWS` | `2026.09.02.0926` | Floor for Windows. |
 
+## Dashboard insights
+
+The insight cards have their own cache and background refresher.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `INSIGHTS_CACHE_TTL_SECONDS` | `300` | How long a card stays fresh. A stale card is served while it is recomputed. |
+| `INSIGHTS_ERROR_TTL_SECONDS` | `60` | How long a failed card is kept before retrying. |
+| `INSIGHTS_BACKGROUND_REFRESH` | `true` | Recompute the default cards in the background. |
+| `INSIGHTS_WARM_DELAY_SECONDS` | `15` | Delay before the first background pass. |
+| `INSIGHTS_REFRESH_INTERVAL_SECONDS` | `240` | Interval between background passes. |
+| `INSIGHTS_REFRESH_STAGGER_SECONDS` | `1` | Pause between cards in a pass. |
+| `INSIGHTS_CACHE_MAX_ENTRIES` | `256` | Ceiling on cached card results. |
+| `INSIGHTS_STATEMENT_TIMEOUT_SECONDS` | `20` | Per-card database timeout. |
+| `INSIGHTS_CONCURRENCY` | `3` | Cards computed at once on demand, capped at a quarter of `DB_POOL_MAX`. |
+
 ## Everything else
 
 | Variable | Default | What it does |
 |---|---|---|
+| `LOG_LEVEL` | `INFO` | Level for the API's own loggers: `CRITICAL`, `ERROR`, `WARNING`, `INFO` or `DEBUG`. An unknown value falls back to `INFO`. |
 | `CORS_ORIGINS` | empty | Comma-separated allowed origins. Empty means no cross-origin browser access. |
 | `EVENTS_CONNECTION` | unset | Azure Web PubSub connection string for real-time event broadcast and `GET /api/v1/negotiate`. Without it both degrade gracefully. |
 | `RESPONSE_CACHE_MAX_ENTRIES` | `256` | Ceiling on the in-process response cache. Past it, the oldest entry is evicted first. |
@@ -106,7 +123,7 @@ current client.
 Worth knowing because you may expect a knob and there is not one:
 
 - Event retention is 30 days and idempotency-key retention is 7 days, both hard-coded in `routers/events.py` and purged on roughly 1% of ingests.
-- Response cache TTLs (15–120s per namespace) are a table in `dependencies.py`. Only the entry cap is configurable.
+- Response cache TTLs (15–120s per namespace) are a table in `dependencies.py`. Only the entry cap is configurable; the dashboard insight cache is separate and configured above.
 - The stale-agent threshold on `/api/v1/installs/filters` is 1 day.
 - The certificate search hard limit is 10000.
 - The "on campus" DNS servers and address prefixes used by `/api/v1/hardware` are constants in `routers/fleet.py`.

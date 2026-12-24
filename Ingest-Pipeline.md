@@ -26,9 +26,10 @@ PostgreSQL. This is the only write path a device has.
 ```
 
 Modules may sit at the top level as above, or nested under a `modules` key.
-Both camelCase and snake_case metadata keys are accepted, because the two
-agents differ. The server does not try to be clever about module contents —
-the client decides what to send, and the payload is stored verbatim.
+`deviceId` and `serialNumber` must be camelCase. `collected_at`,
+`client_version`, `collection_type` and `enabled_modules` are also accepted. The server does not try to be clever about module contents —
+the client decides what to send, and the payload is stored as sent, apart from
+server-added classification fields.
 
 ## Stage 1: read the body
 
@@ -98,16 +99,16 @@ rejecting genuine serials.
 
 ## Stage 6: idempotency
 
-If the request carries an `Idempotency-Key`, it is inserted into
-`idempotency_keys` with `ON CONFLICT DO NOTHING RETURNING key`. Losing the
-conflict means this is a replay: the transaction is rolled back and the client
+If the request carries an `Idempotency-Key`, it is looked up in
+`idempotency_keys`. A key already there means this is a replay, and the client
 gets `{"status": "duplicate", "idempotent": true, ...}` without reprocessing.
 
-The key row is committed together with the device upsert, which is the first
-commit of the request. A submission that fails before that point rolls its key
-back and the retry processes normally. Module writes commit one by one after
-it, so a submission that fails later keeps its key, and a retry carrying the
-same key is acknowledged as a duplicate.
+The key is claimed by the final commit of the request, so it exists only once
+everything else is stored. A submission that fails part-way is processed again
+on retry: module upserts can safely repeat, and usage history carries its own
+`usage:<key>` marker so it is not added twice. When two copies arrive together,
+the one that loses the final claim drops its events and is answered as a
+duplicate.
 
 ## Stage 7: upsert the device
 
@@ -134,10 +135,13 @@ Only when that matches no row is the payload actually rewritten.
 Each module commits independently. A module that fails to store is logged and
 skipped — the rest of the check-in still lands.
 
-Two modules have side effects:
+Five modules have side effects:
 
 - **installs** — classified before it is stored. See the next section.
 - **system** — `devices.os_name`, `os_version`, and `os` are updated from `operatingSystem`.
+- **security** — each certificate is stamped with its class, readable name, issuer name and expiry before it is stored.
+- **management** — each log root is stamped with a summary of its error and warning lines before it is stored.
+- **applications** — `dailyUsageHistory` is written to `usage_history` (stage 9).
 
 ### Classifying managed-software items
 
@@ -222,7 +226,7 @@ the usage write fails outright, a `usage_write_failed` row is recorded at
 status 500 even though the response is still 200, because nothing was stored
 and the measurement is simply gone.
 
-An HTTP retry that re-sends the same payload will double-count. The macOS
+A retry without an `Idempotency-Key` will double-count. The macOS
 client marks sessions transmitted on a 200 before deleting them, and the
 endpoint is rate limited, which is what keeps this bounded today.
 
