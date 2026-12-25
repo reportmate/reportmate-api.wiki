@@ -63,7 +63,7 @@ The scope is derived from the request, not declared per route. Three
 consequences:
 
 - `POST /api/v1/admin/usage-history/reset-baseline` needs `admin`, not `ingest`, because of the path.
-- `GET /api/v1/debug/database` does **not** contain `/admin`, so a `read` credential reaches it. Bear that in mind when issuing read keys.
+- `GET /api/v1/debug/database` does **not** contain `/admin`, so the route requires an administrator itself.
 - `PUT /api/v1/inventory-state` needs `admin`, or the fleet passphrase. An asset inventory integration that uses its own credential needs an admin-scoped key or token.
 
 Anonymous routes are an explicit allowlist, enforced by a test: the three
@@ -178,7 +178,7 @@ Called out because they shape how you should deploy this:
 
 - **The shared passphrase is a broad credential** held by every device in the fleet. Anything holding it can read the whole inventory, send check-ins, overwrite inventory states, archive and unarchive devices, and export usage history. Treat scoped API keys as the target state.
 - **There is no per-user identity in this tier.** Role enforcement for settings writes happens upstream in the dashboard's proxy layer; the API only checks that the caller is the internal service. OIDC narrows this by carrying an IdP principal, but the scope model is still coarse.
-- **`/api/v1/metrics` requires only `read`**, and so does `/api/v1/debug/database`.
+- **`/api/v1/metrics` requires only `read`**.
 - **`DISABLE_AUTH` exists.** The startup guard makes it unusable in a production-like configuration, but it is still a switch that turns off all authentication.
 
 ## Reporting a vulnerability

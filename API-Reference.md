@@ -151,11 +151,11 @@ managed identity is refused even though it holds the `admin` scope.
 | POST | `/api/v1/admin/security/certificates/reclassify` | `admin` | Re-run the certificate classifier over stored rows |
 | GET | `/api/v1/admin/orphans` | `admin` | Module rows whose device row does not exist |
 | DELETE | `/api/v1/admin/orphans` | `admin` | Delete the module and event rows of named orphaned device ids |
-| GET | `/api/v1/debug/database` | `read` | Duplicate, orphan, and table-size diagnostics |
+| GET | `/api/v1/debug/database` | `admin` | Duplicate, orphan, and table-size diagnostics |
 
-`/api/v1/debug/database` does not contain `/admin` in its path, so under the
-scope rules above it is reachable with a `read` credential. Treat it as a
-privileged endpoint when you decide which keys to issue.
+`/api/v1/debug/database` does not contain `/admin` in its path, but the route
+requires an administrator itself: an admin sign-in token, an admin API key or the
+dashboard proxy. The client passphrase is refused.
 
 ## Conventions
 
